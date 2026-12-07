@@ -141,7 +141,8 @@ class LimitSet:
         name: str,
         label: str,
         units: str,
-        limits: Mapping[str, float],
+        limits: Mapping[str, float] = ...,
+        gross_limits: Mapping[str, Mapping[str, object]] = ...,
         jurisdiction: str = "",
         default_limit: float | None = None,
         unlimited: Sequence[str] = (),
@@ -167,6 +168,8 @@ class LimitSet:
     def units(self) -> str: ...
     @property
     def limits(self) -> dict[str, float]: ...
+    @property
+    def gross_limits(self) -> dict[str, dict[str, object]]: ...
     @property
     def jurisdiction(self) -> str: ...
     @property
@@ -239,6 +242,8 @@ class ClearanceResult:
     def unlimited(self) -> tuple[str, ...]: ...
     @property
     def out_of_scope(self) -> bool: ...
+    @property
+    def gross(self) -> dict[str, float]: ...
     @property
     def material_name(self) -> str: ...
     @property

@@ -155,3 +155,113 @@ def test_the_shared_allowance_is_reported():
     result = uk_waste_category(steel({"H3": 10.0, "C14": 20.0}))
     assert result.tritium_and_c14 == pytest.approx(30.0)
     assert "carbon-14" in result.reason
+
+
+# ----------------------------------------------------------------------
+# UK_LLW and UK_VLLW, the same categories as limit sets
+# ----------------------------------------------------------------------
+
+from radiological_material_clearance_finder import (  # noqa: E402
+    LimitSet,
+    clearance_index,
+    clearance_indices,
+    get_limit_set,
+)
+from radiological_material_clearance_finder.classify import (  # noqa: E402
+    UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G,
+)
+
+
+def test_the_waste_sets_hold_the_classification_thresholds():
+    """The JSON and the classify constants are the same numbers, written twice."""
+    llw = get_limit_set("UK_LLW").gross_limits
+    assert llw["alpha"]["limit"] == UK_LLW_ALPHA_BQ_PER_G
+    assert llw["alpha"]["emission"] == "alpha"
+    assert llw["beta_gamma"]["limit"] == UK_LLW_BETA_GAMMA_BQ_PER_G
+    assert llw["beta_gamma"]["emission"] == "beta_gamma"
+    vllw = get_limit_set("UK_VLLW").gross_limits
+    assert vllw["total_excluding_H3_C14"]["limit"] == UK_HIGH_VOLUME_VLLW_BQ_PER_G
+    assert set(vllw["total_excluding_H3_C14"]["exclude"]) == {"H3", "C14"}
+    assert vllw["H3_C14"]["limit"] == UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G
+    assert set(vllw["H3_C14"]["nuclides"]) == {"H3", "C14"}
+
+
+def test_uk_llw_index_is_the_larger_of_the_alpha_and_beta_gamma_ratios():
+    material = steel({"Co60": 3000.0, "Am241": 1000.0, "Bi212": 500.0})
+    result = clearance_index(material, "UK_LLW")
+    alpha = alpha_activity(material, "Bq/g") / UK_LLW_ALPHA_BQ_PER_G
+    beta_gamma = beta_gamma_activity(material, "Bq/g") / UK_LLW_BETA_GAMMA_BQ_PER_G
+    assert result.gross == pytest.approx({"alpha": alpha, "beta_gamma": beta_gamma})
+    assert result.index == pytest.approx(max(alpha, beta_gamma))
+    # Two separate tests, so the ratios are not summed.
+    assert result.index < alpha + beta_gamma
+    assert list(result.gross)[0] == "alpha"
+
+
+def test_uk_llw_by_nuclide_describes_the_governing_limit():
+    material = steel({"Co60": 3000.0, "Am241": 1000.0, "Bi212": 500.0})
+    result = clearance_index(material, "UK_LLW")
+    # Alpha governs, so Co-60, a pure beta emitter, contributes nothing.
+    assert set(result.by_nuclide) == {"Am241", "Bi212"}
+    assert sum(result.by_nuclide.values()) == pytest.approx(result.index)
+    # Bi-212 counts only its 35.94 percent alpha branch.
+    assert result.by_nuclide["Bi212"] == pytest.approx(500.0 * 0.3594 / 4e3)
+    for name, ratio in result.by_nuclide.items():
+        assert result.activities[name] / result.limits_used[name] == pytest.approx(ratio)
+    assert result.uncovered == {}
+
+
+@pytest.mark.parametrize(
+    "activities",
+    [
+        {"Cs137": 3.0},
+        {"Cs137": 5.0},
+        {"H3": 30.0},
+        {"H3": 25.0, "C14": 25.0},
+        {"H3": 15.0, "C14": 15.0, "Co60": 3.9},
+        {"Cs137": 1.1e4},
+        {"Cs137": 1.3e4},
+        {"Am241": 3.9e3},
+        {"Am241": 4.1e3},
+        {"Am241": 3e3, "Cs137": 1.1e4},
+        {"Bi212": 1.1e4},
+    ],
+)
+def test_the_sets_agree_with_uk_waste_category(activities):
+    material = steel(activities)
+    category = uk_waste_category(material).category
+    assert clearance_index(material, "UK_VLLW").clearable == (category == "VLLW")
+    assert clearance_index(material, "UK_LLW").clearable == (category != "ILW")
+
+
+def test_every_set_assessment_includes_the_waste_sets():
+    names = set(clearance_indices(steel({"Co60": 1.0})))
+    assert {"UK_LLW", "UK_VLLW"} <= names
+
+
+def test_a_gross_limit_reports_activity_it_does_not_count():
+    only_tritium = LimitSet(
+        "tritium_only", "toy", "Bq/g",
+        gross_limits={"H3": {"limit": 10.0, "nuclides": ["H-3"]}},
+    )
+    result = clearance_index(steel({"H3": 5.0, "Co60": 1.0}), only_tritium)
+    assert result.index == pytest.approx(0.5)
+    assert result.uncovered == pytest.approx({"Co60": 1.0})
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"limits": {"Co60": 1.0}}, "cannot be combined with limits"),
+        ({"default_limit": 0.1}, "cannot be combined with default_limit"),
+        ({"gross_limits": {"g": {"limit": 1.0, "nuclides": ["H3"], "exclude": ["C14"]}}}, "not both"),
+        ({"gross_limits": {"g": {"limit": 0.0}}}, "positive"),
+        ({"gross_limits": {"g": {"limit": 1.0, "emission": "gamma"}}}, "unknown emission"),
+        ({"gross_limits": {"g": {"limit": 1.0, "nuclide": ["H3"]}}}, "unknown field"),
+        ({"gross_limits": {"g": {"emission": "alpha"}}}, "no limit"),
+    ],
+)
+def test_malformed_gross_limits_are_refused(kwargs, message):
+    kwargs = {"gross_limits": {"alpha": {"limit": 1.0, "emission": "alpha"}}, **kwargs}
+    with pytest.raises(ValueError, match=message):
+        LimitSet("bad", "toy", "Bq/g", **kwargs)

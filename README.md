@@ -34,13 +34,13 @@ result.clearable  # False
 result.uncovered  # activity no limit in this set applies to
 ```
 
-22 limit sets covering clearance, exemption and disposal classification, all
+24 limit sets covering clearance, exemption and disposal classification, all
 generated from the official regulatory sources and carrying their provenance.
 
 | | |
 | --- | --- |
 | [Getting started](https://fusion-energy.github.io/radiological_material_clearance_finder/getting-started/) | Installing, the five ways to build a material, reading a result |
-| [Limit sets](https://fusion-energy.github.io/radiological_material_clearance_finder/limit-sets/) | All 22 sets, what each one means, and how to inspect its source |
+| [Limit sets](https://fusion-energy.github.io/radiological_material_clearance_finder/limit-sets/) | All 24 sets, what each one means, and how to inspect its source |
 | [Regulatory notes](https://fusion-energy.github.io/radiological_material_clearance_finder/regulatory-notes/) | Secular equilibrium, catch-all limits, scope rules |
 | [Using OpenMC](https://fusion-energy.github.io/radiological_material_clearance_finder/openmc/) | Materials and depletions, and cooling time to clearance |
 | [Using it from Rust](https://fusion-energy.github.io/radiological_material_clearance_finder/rust/) | The crate yamc and yani link, and the Python to Rust mapping |

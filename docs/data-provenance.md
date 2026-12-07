@@ -22,6 +22,7 @@ package.
 | --- | --- | --- |
 | `UK_EPR16_*` | Environmental Permitting (England and Wales) Regulations 2016, Schedule 23 | XML from legislation.gov.uk |
 | `UK_IRR17_*` | Ionising Radiations Regulations 2017, Schedule 7 | XML from legislation.gov.uk |
+| `UK_LLW`, `UK_VLLW` | UK solid LLW policy (Defra, DTI and the Devolved Administrations, 2007) | four thresholds stated in prose, held in the build script |
 | `StrlSchV_*` | Strahlenschutzverordnung 2018, Anlage 4 | HTML from gesetze-im-internet.de |
 | `EU_BSS_clearance` | Council Directive 2013/59/Euratom, Annex VII Table A | consolidated XHTML from EUR-Lex |
 | `IAEA_GSR3_clearance` | IAEA GSR Part 3, Schedule I Table I.2 | PDF, via `pdftotext -layout` |
@@ -61,6 +62,7 @@ python tools/build_de_strlschv.py    # gesetze-im-internet.de
 python tools/build_eu_bss.py         # EUR-Lex consolidated XHTML
 python tools/build_iaea.py           # IAEA PDF, needs pdftotext
 python tools/build_us.py             # extracted from OpenMC's waste.py
+python tools/build_uk_waste.py       # UK LLW policy thresholds, no download
 python tools/build_decay_data.py     # AME2020 and ENDF/B-VIII.0
 python tools/build_decay_modes.py    # IAEA Livechart
 ```
@@ -75,6 +77,10 @@ against the shipped tables, so an amendment to a regulation surfaces
 deliberately. It runs weekly rather than on every pull request, because it
 depends on reaching several government websites and a check that goes red for
 network reasons teaches everyone to ignore it.
+
+The UK waste category thresholds are four numbers in a policy's prose, so there
+is nothing to re-download; the tests hold them to the constants
+`uk_waste_category` uses.
 
 The US tables have no downloadable source. They are checked instead against
 frozen copies in `tests/data`, which run on every commit.

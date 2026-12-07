@@ -2,8 +2,11 @@
 //!
 //! Every limit set is data, compiled in from the JSON under `data/limits`.
 //! Adding a jurisdiction means adding a file and a build script, never a branch
-//! in the calculation. Only two things in these regulations cannot be expressed
-//! as a table, and both are named explicitly rather than worked around:
+//! in the calculation. Most sets limit each nuclide, but a waste category such
+//! as UK LLW limits gross alpha and gross beta and gamma activity instead; that
+//! is data too, held in [`GrossLimit`]. Only two things in these regulations
+//! cannot be expressed as a table, and both are named explicitly rather than
+//! worked around:
 //!
 //! * limits given per gram of material (the NRC's nCi/g transuranic entries),
 //!   which need the material's density before they can be compared against
@@ -24,7 +27,7 @@ use crate::material::ActivityUnit;
 use crate::nuclide;
 
 /// The shipped tables, in the order they are registered.
-const SHIPPED: [(&str, &str); 6] = [
+const SHIPPED: [(&str, &str); 7] = [
     (
         "de_strlschv.json",
         include_str!("../data/limits/de_strlschv.json"),
@@ -38,6 +41,10 @@ const SHIPPED: [(&str, &str); 6] = [
     (
         "uk_irr17.json",
         include_str!("../data/limits/uk_irr17.json"),
+    ),
+    (
+        "uk_waste.json",
+        include_str!("../data/limits/uk_waste.json"),
     ),
     ("us.json", include_str!("../data/limits/us.json")),
 ];
@@ -87,6 +94,105 @@ impl FromStr for DynamicRule {
     }
 }
 
+/// Which decays a [`GrossLimit`] counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Emission {
+    /// Every decay.
+    #[default]
+    All,
+    /// Alpha decays only, each nuclide weighted by its alpha branch.
+    Alpha,
+    /// Every decay that is not alpha emission.
+    BetaGamma,
+}
+
+impl Emission {
+    /// Every emission.
+    pub const ALL: [Emission; 3] = [Emission::All, Emission::Alpha, Emission::BetaGamma];
+
+    /// The name a gross limit's `emission` field refers to it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Emission::All => "all",
+            Emission::Alpha => "alpha",
+            Emission::BetaGamma => "beta_gamma",
+        }
+    }
+
+    /// The share of a nuclide's activity this emission counts.
+    pub fn weight(self, alpha_fraction: f64) -> f64 {
+        match self {
+            Emission::All => 1.0,
+            Emission::Alpha => alpha_fraction,
+            Emission::BetaGamma => 1.0 - alpha_fraction,
+        }
+    }
+}
+
+impl FromStr for Emission {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Emission::ALL
+            .into_iter()
+            .find(|e| e.as_str() == text)
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "unknown emission '{text}', expected one of all, alpha, beta_gamma"
+                ))
+            })
+    }
+}
+
+/// A limit on the summed activity of a group of nuclides.
+///
+/// Some classifications limit gross activity rather than each nuclide: UK LLW
+/// is waste not exceeding 4 GBq/te alpha *or* 12 GBq/te beta and gamma. Each
+/// gross limit is its own test, so a set holding several is met only when every
+/// one of them is, and its index is the largest of their ratios rather than
+/// their sum.
+///
+/// * `limit`: the limit on the group's summed activity, in the set's units.
+/// * `emission`: which decays count, so that a nuclide with an alpha branch
+///   splits its activity between an alpha and a beta and gamma limit.
+/// * `nuclides`: only these count. Empty means every nuclide.
+/// * `exclude`: these never count, for a group defined as "everything but".
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrossLimit {
+    pub limit: f64,
+    #[serde(default)]
+    pub emission: Emission,
+    #[serde(default)]
+    pub nuclides: Vec<String>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+impl GrossLimit {
+    /// A limit on every nuclide's activity of one emission.
+    pub fn new(limit: f64, emission: Emission) -> GrossLimit {
+        GrossLimit {
+            limit,
+            emission,
+            nuclides: Vec::new(),
+            exclude: Vec::new(),
+        }
+    }
+
+    /// The share of a canonical nuclide's activity this limit counts.
+    pub fn weight(&self, nuclide: &str, alpha_fraction: f64) -> f64 {
+        let counted = (self.nuclides.is_empty() || self.nuclides.iter().any(|n| n == nuclide))
+            && !self.exclude.iter().any(|n| n == nuclide);
+        if counted {
+            self.emission.weight(alpha_fraction)
+        } else {
+            0.0
+        }
+    }
+}
+
 fn default_threshold() -> f64 {
     1.0
 }
@@ -103,7 +209,10 @@ pub struct LimitSetData {
     pub name: String,
     pub label: String,
     pub units: String,
+    #[serde(default)]
     pub limits: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub gross_limits: BTreeMap<String, GrossLimit>,
     #[serde(default)]
     pub jurisdiction: String,
     #[serde(default)]
@@ -151,6 +260,7 @@ impl LimitSetData {
             label: label.into(),
             units: units.into(),
             limits,
+            gross_limits: BTreeMap::new(),
             jurisdiction: String::new(),
             default_limit: None,
             unlimited: Vec::new(),
@@ -179,6 +289,9 @@ impl LimitSetData {
 /// * `units`: `Bq/g`, `Ci/m3`, or `Bq` for a total activity limit, which needs
 ///   the material's mass.
 /// * `limits`: limit per canonical nuclide name.
+/// * `gross_limits`: limits on summed activity, by a name such as `alpha`, in
+///   place of `limits`. See [`GrossLimit`]. A set has one or the other, since
+///   every per-nuclide refinement below is meaningless for a gross total.
 /// * `default_limit`: limit applied to a nuclide absent from `limits`, or none
 ///   where the regulation has no catch-all. Three UK sets define one: 0.01 Bq/g
 ///   for `UK_EPR16_out_of_scope` and `UK_IRR17_notification`, and 0.1 Bq/g for
@@ -212,6 +325,7 @@ pub struct LimitSet {
     label: String,
     units: ActivityUnit,
     limits: BTreeMap<String, f64>,
+    gross_limits: BTreeMap<String, GrossLimit>,
     jurisdiction: String,
     default_limit: Option<f64>,
     unlimited: Vec<String>,
@@ -364,10 +478,68 @@ impl LimitSet {
             }
         }
 
+        let gross_limits = data
+            .gross_limits
+            .into_iter()
+            .map(|(group, gross)| {
+                let canonical = |names: &[String]| -> Result<Vec<String>> {
+                    names.iter().map(|n| nuclide::normalise(n)).collect()
+                };
+                if !(gross.limit > 0.0 && gross.limit.is_finite()) {
+                    return Err(Error::Invalid(format!(
+                        "{name}: gross_limits[{group}] is {:?}, but a limit must be \
+                         positive and finite",
+                        gross.limit
+                    )));
+                }
+                if !gross.nuclides.is_empty() && !gross.exclude.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "{name}: gross_limits[{group}] gives both nuclides and exclude. \
+                         Name the nuclides it counts, or the ones it leaves out, not both."
+                    )));
+                }
+                Ok((
+                    group,
+                    GrossLimit {
+                        nuclides: canonical(&gross.nuclides)?,
+                        exclude: canonical(&gross.exclude)?,
+                        ..gross
+                    },
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        if !gross_limits.is_empty() {
+            let per_nuclide = [
+                ("limits", !limits.is_empty()),
+                ("default_limit", data.default_limit.is_some()),
+                ("unlimited", !data.unlimited.is_empty()),
+                ("secular_equilibrium", !data.secular_equilibrium.is_empty()),
+                (
+                    "secular_equilibrium_sec",
+                    !data.secular_equilibrium_sec.is_empty(),
+                ),
+                (
+                    "limits_secular_equilibrium",
+                    !limits_secular_equilibrium.is_empty(),
+                ),
+                ("metal_overrides", !metal_overrides.is_empty()),
+                ("limits_per_gram", !limits_per_gram.is_empty()),
+                ("dynamic_rule", data.dynamic_rule.is_some()),
+            ];
+            if let Some((field, _)) = per_nuclide.iter().find(|(_, set)| *set) {
+                return Err(Error::Invalid(format!(
+                    "{name}: gross_limits cannot be combined with {field}. A gross limit \
+                     counts every nuclide's activity once, so a per-nuclide limit, catch-all \
+                     or daughter credit would change nothing, or quietly double count."
+                )));
+            }
+        }
+
         Ok(LimitSet {
             label: data.label,
             units,
             limits,
+            gross_limits,
             jurisdiction: data.jurisdiction,
             default_limit: data.default_limit,
             unlimited: data
@@ -407,6 +579,10 @@ impl LimitSet {
     /// Limit per canonical nuclide name, with whole chain values under `_sec`.
     pub fn limits(&self) -> &BTreeMap<String, f64> {
         &self.limits
+    }
+    /// Limits on summed activity, in place of per-nuclide limits.
+    pub fn gross_limits(&self) -> &BTreeMap<String, GrossLimit> {
+        &self.gross_limits
     }
     /// Issuing authority.
     pub fn jurisdiction(&self) -> &str {
@@ -508,6 +684,16 @@ impl LimitSet {
 
 impl fmt::Display for LimitSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.gross_limits.is_empty() {
+            let groups: Vec<&str> = self.gross_limits.keys().map(String::as_str).collect();
+            return write!(
+                f,
+                "LimitSet('{}', gross {}, {})",
+                self.name,
+                groups.join(" and "),
+                self.units
+            );
+        }
         write!(
             f,
             "LimitSet('{}', {} nuclides, {})",

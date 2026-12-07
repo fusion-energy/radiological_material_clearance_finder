@@ -66,7 +66,8 @@ impl Default for ClearanceOptions {
 pub struct ClearanceResult {
     /// Name of the set assessed against.
     pub limit_set: String,
-    /// The sum of activity-to-limit ratios.
+    /// The sum of activity-to-limit ratios. For a set of gross limits, the
+    /// largest of their ratios, since each must be met on its own.
     pub index: f64,
     /// The value the index must stay below, normally 1.
     pub threshold: f64,
@@ -100,6 +101,11 @@ pub struct ClearanceResult {
     /// UK sets means every radionuclide present is shorter lived than 100
     /// seconds.
     pub out_of_scope: bool,
+    /// Each gross limit's ratio, largest first, for a set that limits summed
+    /// activity rather than each nuclide. The index is the first of them, and
+    /// `by_nuclide` and `limits_used` describe that one. Empty for a
+    /// per-nuclide set.
+    pub gross: Vec<(String, f64)>,
     /// The material's label, carried through for reporting.
     pub material_name: String,
 }
@@ -171,6 +177,14 @@ impl fmt::Display for ClearanceResult {
             "NOT CLEARABLE"
         };
         write!(f, "{header}  [{verdict}]")?;
+        if !self.gross.is_empty() {
+            let groups: Vec<String> = self
+                .gross
+                .iter()
+                .map(|(name, ratio)| format!("{name} {}", g(*ratio, 4)))
+                .collect();
+            write!(f, "\n  gross limits: {}", groups.join(", "))?;
+        }
         if !self.by_nuclide.is_empty() {
             write!(
                 f,
@@ -452,18 +466,107 @@ fn largest_first(map: impl IntoIterator<Item = (String, f64)>) -> Vec<(String, f
     pairs
 }
 
+/// Assess a material against a set of gross limits.
+///
+/// Each gross limit sums the share of every nuclide's activity it counts, and
+/// is a test of its own, so the index is the largest ratio. The per-nuclide
+/// fields describe that governing limit: a nuclide's contribution is its
+/// counted activity over the limit, and the limit reported for it is the gross
+/// limit divided by the share counted, so activity over limit still gives the
+/// contribution. A nuclide no gross limit counts is uncovered.
+fn gross_clearance_index(
+    material: &Material,
+    limit_set: &LimitSet,
+    activities: BTreeMap<String, f64>,
+) -> Result<ClearanceResult> {
+    let data = material.decay_data();
+    let present: Vec<(&String, f64, f64)> = activities
+        .iter()
+        .filter(|(_, &a)| a > 0.0)
+        .map(|(n, &a)| (n, a, data.alpha_fraction_canonical(n)))
+        .collect();
+
+    type Pairs = Vec<(String, f64)>;
+    let mut groups: Vec<(&String, f64, Pairs, Pairs)> = limit_set
+        .gross_limits()
+        .iter()
+        .map(|(group, gross)| {
+            let (ratios, used) = present
+                .iter()
+                .filter_map(|&(n, a, alpha)| {
+                    let w = gross.weight(n, alpha);
+                    (w > 0.0).then(|| {
+                        (
+                            (n.clone(), a * w / gross.limit),
+                            (n.clone(), gross.limit / w),
+                        )
+                    })
+                })
+                .unzip::<_, _, Vec<_>, Vec<_>>();
+            (
+                group,
+                crate::total(ratios.iter().map(|(_, v)| v)),
+                ratios,
+                used,
+            )
+        })
+        .collect();
+    // Stable, so a tie goes to the first by name.
+    groups.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+
+    let uncovered = present
+        .iter()
+        .filter(|&&(n, _, alpha)| {
+            limit_set
+                .gross_limits()
+                .values()
+                .all(|gross| gross.weight(n, alpha) <= 0.0)
+        })
+        .map(|&(n, a, _)| (n.clone(), a));
+    let gross = groups.iter().map(|g| (g.0.clone(), g.1)).collect();
+    let (index, by_nuclide, limits_used) = match groups.into_iter().next() {
+        Some((_, index, ratios, used)) => (index, largest_first(ratios), used),
+        None => (0.0, Vec::new(), Vec::new()),
+    };
+
+    Ok(ClearanceResult {
+        limit_set: limit_set.name().to_string(),
+        index,
+        threshold: limit_set.threshold(),
+        units: limit_set.units(),
+        by_nuclide,
+        limits_used,
+        defaulted: Vec::new(),
+        excluded: Vec::new(),
+        credited: Vec::new(),
+        uncovered: largest_first(uncovered),
+        unlimited: Vec::new(),
+        out_of_scope: out_of_scope(material, limit_set)?,
+        gross,
+        material_name: material.name.clone(),
+        activities: largest_first(activities),
+    })
+}
+
 /// Assess a material against one set of clearance limits.
 ///
 /// Returns a [`ClearanceResult`] carrying the index and everything needed to
 /// judge it, including any activity that fell outside the sum. An error if a
 /// volumetric set is used and the material has no density, or if a nuclide the
 /// set needs a half-life for is not in the decay data.
+///
+/// A set of gross limits, such as `UK_LLW`, sums activity rather than looking
+/// each nuclide up, so `options` does not apply to it: there is no metal row,
+/// catch-all or daughter credit to choose, and every nuclide counts once.
 pub fn clearance_index(
     material: &Material,
     limit_set: &LimitSet,
     options: ClearanceOptions,
 ) -> Result<ClearanceResult> {
     let activities = material.activities(limit_set.units())?;
+    if !limit_set.gross_limits().is_empty() {
+        return gross_clearance_index(material, limit_set, activities);
+    }
     let mut limits = EffectiveLimits::new(material, limit_set, options.metal)?;
     let default_applies = options.apply_default_limit && limit_set.default_limit().is_some();
     let (excluded, credited) = if options.exclude_daughters {
@@ -531,6 +634,7 @@ pub fn clearance_index(
         uncovered: largest_first(uncovered),
         unlimited,
         out_of_scope: out_of_scope(material, limit_set)?,
+        gross: Vec::new(),
         material_name: material.name.clone(),
     })
 }

@@ -7,9 +7,10 @@
 use std::collections::BTreeMap;
 
 use radiological_material_clearance_finder::{
-    clearable_routes, clearance_index, clearance_indices, get_limit_set, limit_sets,
-    nrc_waste_class, time_to_clear, uk_waste_category, ActivityUnit, ClearanceOptions, DecayData,
-    Error, LimitSet, LimitSetData, Material, NrcWasteClass, UkCategory, BECQUEREL_PER_CURIE,
+    alpha_activity, beta_gamma_activity, clearable_routes, clearance_index, clearance_indices,
+    get_limit_set, limit_sets, nrc_waste_class, time_to_clear, uk_waste_category, ActivityUnit,
+    ClearanceOptions, DecayData, Emission, Error, GrossLimit, LimitSet, LimitSetData, Material,
+    NrcWasteClass, UkCategory, BECQUEREL_PER_CURIE,
 };
 
 fn close(a: f64, b: f64, rel: f64) -> bool {
@@ -56,7 +57,7 @@ fn the_readme_example_is_what_the_python_package_gives() {
 #[test]
 fn the_shipped_sets_load_with_the_sizes_the_sources_hold() {
     let names = limit_sets(None);
-    assert_eq!(names.len(), 22);
+    assert_eq!(names.len(), 24);
     for (name, count) in [
         ("UK_EPR16_out_of_scope", 282),
         ("UK_IRR17_notification", 300),
@@ -67,7 +68,7 @@ fn the_shipped_sets_load_with_the_sizes_the_sources_hold() {
     ] {
         assert_eq!(get_limit_set(name).unwrap().limits().len(), count, "{name}");
     }
-    assert_eq!(limit_sets(Some("uk")).len(), 6);
+    assert_eq!(limit_sets(Some("uk")).len(), 8);
     match get_limit_set("NOT_A_SET") {
         Err(Error::UnknownLimitSet(m)) => assert!(m.contains("Available")),
         other => panic!("expected UnknownLimitSet, got {other:?}"),
@@ -389,4 +390,36 @@ fn decay_data_from_a_chain_and_overrides() {
         DecayData::shared_default().half_life("Og296"),
         Err(Error::UnknownNuclide { .. })
     ));
+}
+
+#[test]
+fn uk_llw_takes_the_larger_gross_ratio_and_agrees_with_the_classification() {
+    let material = assay(&[("Co60", 3000.0), ("Am241", 1000.0), ("Bi212", 500.0)]);
+    let result = assess(&material, &get_limit_set("UK_LLW").unwrap());
+    let alpha = alpha_activity(&material, ActivityUnit::BqPerG).unwrap() / 4e3;
+    let beta_gamma = beta_gamma_activity(&material, ActivityUnit::BqPerG).unwrap() / 12e3;
+    assert_eq!(result.gross[0].0, "alpha");
+    assert!((result.gross[0].1 - alpha).abs() < 1e-12);
+    assert!((result.gross[1].1 - beta_gamma).abs() < 1e-12);
+    assert_eq!(result.index, result.gross[0].1);
+    let summed: f64 = result.by_nuclide.iter().map(|(_, v)| v).sum();
+    assert!((summed - result.index).abs() < 1e-12);
+    assert!(result.by_nuclide.iter().all(|(n, _)| n != "Co60"));
+    assert!(result.uncovered.is_empty());
+    assert!(result.to_string().contains("gross limits: alpha"));
+    assert_eq!(
+        result.clearable(),
+        uk_waste_category(&material).unwrap().category != UkCategory::Ilw
+    );
+}
+
+#[test]
+fn a_set_cannot_limit_both_each_nuclide_and_gross_activity() {
+    let mut data = toy("mixed", &[("Co60", 1.0)]);
+    data.gross_limits
+        .insert("all".into(), GrossLimit::new(1.0, Emission::All));
+    match LimitSet::new(data) {
+        Err(Error::Invalid(m)) => assert!(m.contains("cannot be combined with limits"), "{m}"),
+        other => panic!("expected Invalid, got {other:?}"),
+    }
 }

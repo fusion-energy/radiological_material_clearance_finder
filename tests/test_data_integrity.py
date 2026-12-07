@@ -352,6 +352,16 @@ def test_every_limit_set_has_at_least_one_pinned_value():
         "NRC_short_B": ("Cs137", 44.0),
         "NRC_short_C": ("Cs137", 4600.0),
     }
-    assert set(pinned) == set(ALL_SETS), "every registered set needs a pinned value"
+    # The waste categories limit gross activity, so they pin a gross limit:
+    # 12 GBq/te and 4 MBq/te in Bq/g.
+    pinned_gross = {
+        "UK_LLW": ("beta_gamma", 12e3),
+        "UK_VLLW": ("total_excluding_H3_C14", 4.0),
+    }
+    assert set(pinned) | set(pinned_gross) == set(ALL_SETS), (
+        "every registered set needs a pinned value"
+    )
     for name, (nuclide_name, expected) in pinned.items():
         assert get_limit_set(name).limits[nuclide_name] == expected, name
+    for name, (group, expected) in pinned_gross.items():
+        assert get_limit_set(name).gross_limits[group]["limit"] == expected, name

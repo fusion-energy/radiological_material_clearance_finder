@@ -59,7 +59,8 @@ pub use index::{
     EQUILIBRIUM_TOLERANCE,
 };
 pub use limits::{
-    get_limit_set, limit_sets, register_limit_set, DynamicRule, LimitSet, LimitSetData,
+    get_limit_set, limit_sets, register_limit_set, DynamicRule, Emission, GrossLimit, LimitSet,
+    LimitSetData,
 };
 pub use material::{ActivityUnit, Material};
 

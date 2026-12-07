@@ -15,7 +15,10 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFrozenSet, PyTuple};
 
 use radiological_material_clearance_finder as rmcf;
-use rmcf::{ActivityUnit, ClearanceOptions, DecayData, LimitSet, LimitSetData, Material};
+use rmcf::{
+    ActivityUnit, ClearanceOptions, DecayData, Emission, GrossLimit, LimitSet, LimitSetData,
+    Material,
+};
 
 create_exception!(
     radiological_material_clearance_finder._core,
@@ -788,6 +791,13 @@ impl PyMaterial {
 ///         for a total activity limit, which needs the material's mass.
 ///     limits: Limit per nuclide name. A whole chain "sec" value goes under a
 ///         ``_sec`` key, such as ``U238_sec``.
+///     gross_limits: Limits on summed activity in place of ``limits``, by a
+///         name such as ``alpha``. Each value is a dict with ``limit``, and
+///         optionally ``emission`` (``all``, ``alpha`` or ``beta_gamma``),
+///         ``nuclides`` (only these count) or ``exclude`` (these never count).
+///         Each is a test of its own, so the index is the largest ratio. UK
+///         LLW is ``{"alpha": {"limit": 4e3, "emission": "alpha"},
+///         "beta_gamma": {"limit": 12e3, "emission": "beta_gamma"}}``.
 ///     jurisdiction: Issuing authority, such as ``UK`` or ``Germany``.
 ///     default_limit: Limit applied to a nuclide absent from ``limits``, or
 ///         ``None`` where the regulation has no catch-all. Three UK sets define
@@ -842,11 +852,35 @@ fn daughters_to_dict<'py>(
     Ok(dict)
 }
 
+/// Read one gross limit from its dict form, refusing keys it does not know.
+fn gross_from_dict(group: &str, d: &Bound<'_, PyDict>) -> PyResult<GrossLimit> {
+    let mut limit = None;
+    let mut gross = GrossLimit::new(f64::NAN, Emission::All);
+    for (key, value) in d.iter() {
+        match key.extract::<String>()?.as_str() {
+            "limit" => limit = Some(value.extract::<f64>()?),
+            "emission" => gross.emission = value.extract::<String>()?.parse().py_err()?,
+            "nuclides" => gross.nuclides = value.extract()?,
+            "exclude" => gross.exclude = value.extract()?,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "gross_limits[{group}]: unknown field '{other}', expected limit, \
+                     emission, nuclides or exclude"
+                )))
+            }
+        }
+    }
+    gross.limit = limit
+        .ok_or_else(|| PyValueError::new_err(format!("gross_limits[{group}] has no limit")))?;
+    Ok(gross)
+}
+
 #[pymethods]
 impl PyLimitSet {
     #[new]
     #[pyo3(signature = (
-        name, label, units, limits, jurisdiction=String::new(), default_limit=None,
+        name, label, units, limits=BTreeMap::new(), gross_limits=BTreeMap::new(),
+        jurisdiction=String::new(), default_limit=None,
         unlimited=Vec::new(), secular_equilibrium=BTreeMap::new(),
         secular_equilibrium_sec=BTreeMap::new(), limits_secular_equilibrium=BTreeMap::new(),
         metal_overrides=BTreeMap::new(), limits_per_gram=BTreeMap::new(),
@@ -860,6 +894,7 @@ impl PyLimitSet {
         label: String,
         units: String,
         limits: BTreeMap<String, f64>,
+        gross_limits: BTreeMap<String, Bound<'_, PyDict>>,
         jurisdiction: String,
         default_limit: Option<f64>,
         unlimited: Vec<String>,
@@ -882,6 +917,10 @@ impl PyLimitSet {
             label,
             units,
             limits,
+            gross_limits: gross_limits
+                .into_iter()
+                .map(|(group, d)| Ok((group.clone(), gross_from_dict(&group, &d)?)))
+                .collect::<PyResult<_>>()?,
             jurisdiction,
             default_limit,
             unlimited,
@@ -923,6 +962,21 @@ impl PyLimitSet {
     #[getter]
     fn limits(&self) -> BTreeMap<String, f64> {
         self.inner.limits().clone()
+    }
+    /// Limits on summed activity, by name, each a dict of ``limit``,
+    /// ``emission``, ``nuclides`` and ``exclude``. Empty for a per-nuclide set.
+    #[getter]
+    fn gross_limits<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let out = PyDict::new(py);
+        for (group, gross) in self.inner.gross_limits() {
+            let d = PyDict::new(py);
+            d.set_item("limit", gross.limit)?;
+            d.set_item("emission", gross.emission.as_str())?;
+            d.set_item("nuclides", strings_to_tuple(py, &gross.nuclides)?)?;
+            d.set_item("exclude", strings_to_tuple(py, &gross.exclude)?)?;
+            out.set_item(group, d)?;
+        }
+        Ok(out)
     }
     /// Issuing authority.
     #[getter]
@@ -1125,7 +1179,8 @@ impl PyClearanceResult {
     fn limit_set(&self) -> &str {
         &self.inner.limit_set
     }
-    /// The sum of activity-to-limit ratios.
+    /// The sum of activity-to-limit ratios. For a set of gross limits, the
+    /// largest of their ratios, since each must be met on its own.
     #[getter]
     fn index(&self) -> f64 {
         self.inner.index
@@ -1194,6 +1249,14 @@ impl PyClearanceResult {
     fn out_of_scope(&self) -> bool {
         self.inner.out_of_scope
     }
+    /// Each gross limit's ratio, largest first, for a set that limits summed
+    /// activity rather than each nuclide. The index is the first of them, and
+    /// `by_nuclide` and `limits_used` describe that one. Empty for a
+    /// per-nuclide set.
+    #[getter]
+    fn gross<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        pairs_to_dict(py, &self.inner.gross)
+    }
     /// The material's label, carried through for reporting.
     #[getter]
     fn material_name(&self) -> &str {
@@ -1258,6 +1321,7 @@ impl PyClearanceResult {
         d.set_item("credited", pairs_to_dict(py, &r.credited)?)?;
         d.set_item("uncovered", pairs_to_dict(py, &r.uncovered)?)?;
         d.set_item("unlimited", r.unlimited.clone())?;
+        d.set_item("gross", pairs_to_dict(py, &r.gross)?)?;
         d.set_item("uncovered_fraction", r.uncovered_fraction())?;
         Ok(d)
     }

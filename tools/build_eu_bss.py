@@ -24,15 +24,20 @@ import argparse
 import json
 import re
 import sys
-import urllib.request
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from _series import series_members  # noqa: E402
 from _tables import fetch as _fetch  # noqa: E402
-from _tables import check_regulatory, clean, parse_value  # noqa: E402
+from _tables import (  # noqa: E402
+    Skipped,
+    check_isomer_states,
+    check_regulatory,
+    clean,
+    parse_value,
+    read_nuclide,
+    retrieved_date,
+)
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 URL = "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02013L0059-20140117"
@@ -50,8 +55,39 @@ _ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S)
 _CELL = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.S)
 
 
+SKIPPED = Skipped("EU BSS Annex VII Table A")
+
+
+#: The same consolidated text from the Publications Office repository, which
+#: serves a document by content negotiation. EUR-Lex answers automated clients
+#: with an empty "202 Accepted" while it runs a browser check, which a CI runner
+#: never passes, so this is what the weekly check actually reads.
+CELLAR_URL = "http://publications.europa.eu/resource/celex/02013L0059-20140117"
+CELLAR_HEADERS = {"Accept": "application/xhtml+xml, text/html", "Accept-Language": "eng"}
+
+
 def fetch(url: str) -> str:
-    """Fetch the source, retrying on the transient failures CI runners see."""
+    """Fetch the directive, from EUR-Lex or else the Publications Office.
+
+    Both serve the consolidated text of 17 January 2014. A response with no
+    table in it is EUR-Lex declining the request, not the directive having lost
+    its annex, and is never passed on to the parser as if it were.
+    """
+    problems = []
+    for source, headers in ((url, None), (CELLAR_URL, CELLAR_HEADERS)):
+        try:
+            document = _fetch(source, timeout=180, headers=headers)
+        except RuntimeError as error:
+            problems.append(str(error))
+            continue
+        if "<table" in document:
+            return document
+        problems.append(f"{source} returned {len(document)} bytes and no table")
+    raise RuntimeError("could not fetch the directive: " + "; ".join(problems))
+
+
+def fetch_livechart(url: str) -> str:
+    """Fetch the IAEA decay mode table."""
     return _fetch(url, timeout=180)
 
 
@@ -145,6 +181,7 @@ def split_limits_and_progeny(rows: list[list[str]]) -> tuple[dict, dict]:
     """
     limits: dict[str, float] = {}
     progeny: dict[str, list[str]] = {}
+    unread: list[tuple[str, str]] = []
 
     for cells in rows:
         if len(cells) < 2:
@@ -152,10 +189,14 @@ def split_limits_and_progeny(rows: list[list[str]]) -> tuple[dict, dict]:
         # Footnote markers render as an empty "()" after the name.
         name_text = re.sub(r"\(\s*\)", "", cells[0]).strip()
         try:
-            name, _marker = nuc.parse_regulatory(name_text)
+            name, _marker = read_nuclide(name_text, SKIPPED)
         except nuc.NuclideNameError:
             continue
 
+        # A progeny row's second cell is a list of names, which holds digits
+        # and so fails to parse as a value. That is expected and is told apart
+        # below. What must not happen is a limit row whose value fails to parse
+        # being taken for an empty progeny row and dropped.
         try:
             value = parse_value(cells[1], decimal_comma=True)
         except ValueError:
@@ -173,7 +214,7 @@ def split_limits_and_progeny(rows: list[list[str]]) -> tuple[dict, dict]:
             if not piece:
                 continue
             try:
-                child, _ = nuc.parse_regulatory(piece)
+                child, _ = read_nuclide(piece)
             except nuc.NuclideNameError:
                 children = []
                 break
@@ -181,6 +222,15 @@ def split_limits_and_progeny(rows: list[list[str]]) -> tuple[dict, dict]:
                 children.append(child)
         if children:
             progeny[name] = children
+        elif cells[1].strip():
+            unread.append((cells[0], cells[1]))
+
+    if unread:
+        raise SystemExit(
+            f"{len(unread)} row(s) of Table A Part 1 start with a nuclide but hold "
+            f"neither a value nor a list of progeny that could be read, so a limit "
+            f"would be dropped silently: {unread[:8]}"
+        )
 
     check_regulatory(limits, "EU BSS Annex VII Table A Part 1")
     return limits, progeny
@@ -190,12 +240,11 @@ NOTES = (
     "Values are given in the directive as kBq/kg, which is numerically identical "
     "to Bq/g, and are the same values as IAEA GSR Part 3 (2014) Schedule I Table "
     "I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule "
-    "7 Part 1 transcribes them and agrees for 255 of the 257, differing only for "
-    "Na-24 (0.1 against 1) and Pt-197 (10 against 1000). UK EPR 2016 Schedule 23 "
-    "Table 2 is a separate derivation from a 10 microsievert per year dose "
-    "criterion via Euratom RP 122, is generally ten times stricter, and is not "
-    "expected to match. IAEA RS-G-1.7, which carried an earlier form of these "
-    "values, has been superseded by GSG-17 and GSG-18."
+    "7 Part 1 transcribes them and agrees for all but a handful, which "
+    "tests/test_data_integrity.py lists. UK EPR 2016 Schedule 23 Table 2 is a "
+    "separate derivation from a 10 microsievert per year dose criterion via "
+    "Euratom RP 122 and is not expected to match. IAEA RS-G-1.7, which carried an "
+    "earlier form of these values, has been superseded by GSG-17 and GSG-18."
 )
 
 
@@ -211,7 +260,7 @@ def main() -> None:
     livechart = (
         args.livechart.read_text(errors="replace")
         if args.livechart
-        else fetch(LIVECHART_URL)
+        else fetch_livechart(LIVECHART_URL)
     )
     rows = find_table_a_part1(document)
     limits, progeny = split_limits_and_progeny(rows)
@@ -241,18 +290,29 @@ def main() -> None:
             "limits": limits,
             "secular_equilibrium": progeny,
             "threshold": 1.0,
-            "source": "Council Directive 2013/59/Euratom, Annex VII Table A Part 1",
+            "source": "Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2",
             "url": URL,
-            "retrieved": date.today().isoformat(),
+            "retrieved": retrieved_date(
+                DATA / "eu_bss.json", "EU_BSS_clearance", downloaded=args.cached is None
+            ),
             "notes": NOTES + (
                 " Table A Part 2 gives one value for a whole natural series rather "
                 "than per nuclide, so the U-238 and Th-232 series values of 1 Bq/g "
                 "are expanded across their members, walked from the IAEA decay mode "
-                "table. Where a nuclide also has an explicit Part 1 row, that row "
-                "wins. Potassium-40 is listed on its own at 10 Bq/g."
+                "table. The only isomer counted as a member is Pa-234m, which Th-234 "
+                "decays to and which the UK and German progeny tables name; other "
+                "isomers of members, such as Bi-210m, are given no value by the "
+                "directive and have none here. Where a nuclide also "
+                "has an explicit Part 1 row, that row wins. Potassium-40 is listed on "
+                "its own at 10 Bq/g. The row the directive prints as Nb-98 is keyed to "
+                "Nb98_m1, the 51 minute state that name meant when the list was drawn "
+                "up; the name now denotes a 2.86 second ground state."
             ),
         }
     ]
+    SKIPPED.report()
+    check_isomer_states(limits, "EU_BSS_clearance")
+
     payload = {"_generated_by": "tools/build_eu_bss.py", "_url": URL, "sets": sets}
     (DATA / "eu_bss.json").write_text(json.dumps(payload, indent=1) + "\n")
     print(f"EU_BSS_clearance  {len(limits)} limits, {len(progeny)} progeny parents")

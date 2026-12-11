@@ -97,7 +97,7 @@
     "Nb94": 0.1,
     "Nb95": 1.0,
     "Nb97": 10.0,
-    "Nb98": 10.0,
+    "Nb98_m1": 10.0,
     "Mo90": 10.0,
     "Mo93": 10.0,
     "Mo99": 10.0,
@@ -540,8 +540,8 @@
    "jurisdiction": "UK",
    "units": "Bq/g",
    "url": "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7",
-   "retrieved": "2026-09-10",
-   "threshold": 1.0
+   "threshold": 1.0,
+   "retrieved": "2026-12-11"
   },
   {
    "name": "UK_IRR17_registration",
@@ -638,7 +638,7 @@
     "Nb94": 10.0,
     "Nb95": 10.0,
     "Nb97": 10.0,
-    "Nb98": 10.0,
+    "Nb98_m1": 10.0,
     "Mo90": 10.0,
     "Mo93": 1000.0,
     "Mo99": 100.0,
@@ -1081,8 +1081,8 @@
    "jurisdiction": "UK",
    "units": "Bq/g",
    "url": "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7",
-   "retrieved": "2026-09-10",
-   "threshold": 1.0
+   "threshold": 1.0,
+   "retrieved": "2026-12-11"
   },
   {
    "name": "UK_IRR17_natural",
@@ -1132,8 +1132,8 @@
    "jurisdiction": "UK",
    "units": "Bq/g",
    "url": "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7",
-   "retrieved": "2026-09-10",
-   "threshold": 1.0
+   "threshold": 1.0,
+   "retrieved": "2026-12-11"
   }
  ]
 }

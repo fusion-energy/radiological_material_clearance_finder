@@ -285,15 +285,36 @@ impl DecayData {
 
     /// Fraction of this nuclide's decays that proceed by alpha emission.
     ///
-    /// Zero for a nuclide with no alpha branch, which includes every metastable
-    /// state, since those decay by isomeric transition or beta. Bi-212, which
-    /// branches 35.94 percent alpha, gives 0.3594.
+    /// Zero for a nuclide with no alpha branch. Bi-212, which branches 35.94
+    /// percent alpha, gives 0.3594, and the isomer Bi-210m, which decays
+    /// entirely by alpha, gives 1.
+    ///
+    /// Also zero for a nuclide the table does not cover at all, which
+    /// [`DecayData::alpha_fraction_known`] tells apart. The vendored table has
+    /// an entry for every nuclide with a vendored half-life, so that only
+    /// arises for a nuclide added through [`DecayData::new`] or
+    /// [`DecayData::with_overrides`].
     pub fn alpha_fraction(&self, name: &str) -> Result<f64> {
         Ok(self.alpha_fraction_canonical(&nuclide::normalise(name)?))
     }
 
     pub(crate) fn alpha_fraction_canonical(&self, canonical: &str) -> f64 {
         self.alpha.get(canonical).copied().unwrap_or(0.0)
+    }
+
+    /// Whether the alpha branch of this nuclide is tabulated.
+    ///
+    /// False means [`DecayData::alpha_fraction`] returned zero for want of an
+    /// entry and not because the nuclide is known to have no alpha branch.
+    /// Anything that splits activity into alpha and beta or gamma should then
+    /// count the nuclide against both, which is what `UK_LLW` and
+    /// [`crate::classify::uk_waste_category`] do.
+    pub fn alpha_fraction_known(&self, name: &str) -> Result<bool> {
+        Ok(self.alpha_fraction_known_canonical(&nuclide::normalise(name)?))
+    }
+
+    pub(crate) fn alpha_fraction_known_canonical(&self, canonical: &str) -> bool {
+        self.alpha.contains_key(canonical)
     }
 }
 

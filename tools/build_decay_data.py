@@ -16,14 +16,13 @@ implied.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import sys
 import urllib.request
 from pathlib import Path
 
 from _tables import portable_origin
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 AME2020_URL = "https://www-nds.iaea.org/amdc/ame2020/mass_1.mas20.txt"
@@ -108,13 +107,24 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.ame is not None:
-        ame_text = args.ame.read_text()
+        ame_bytes = args.ame.read_bytes()
         ame_origin = portable_origin(args.ame)
     else:
         request = urllib.request.Request(AME2020_URL, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=120) as handle:
-            ame_text = handle.read().decode("utf-8", errors="replace")
+            ame_bytes = handle.read()
         ame_origin = AME2020_URL
+    # The docstring's claim that any copy is the AMDC original is only true if
+    # it is checked. The slices below are column offsets, so a file with a
+    # different layout parses without error into different masses.
+    digest = hashlib.md5(ame_bytes).hexdigest()
+    if digest != AME2020_MD5:
+        raise SystemExit(
+            f"{ame_origin} has md5 {digest}, not the {AME2020_MD5} of the AME2020 "
+            f"mass_1.mas20.txt this script was written against. Check what the file "
+            f"is before changing the expected digest."
+        )
+    ame_text = ame_bytes.decode("utf-8", errors="replace")
 
     masses = parse_ame2020(ame_text)
 

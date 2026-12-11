@@ -14,14 +14,22 @@ import urllib.request
 from pathlib import Path
 
 # legislation.gov.uk marks exponents with <Superior>, so 10^2 is
-# "10<Superior>2</Superior>". Flattening tags first would turn that into "102".
-_SUPERIOR = re.compile(r"<Superior[^>]*>(.*?)</Superior>", re.S)
+# "10<Superior>2</Superior>", and HTML sources use <sup>. Flattening tags first
+# would turn either into "102", so both become "^2" before tags are dropped. A
+# footnote reference written as a superscript then reads as "1 E+3^1", which
+# parse_value refuses, rather than as the plausible looking 1e31.
+#
+# The revised (as amended) legislation.gov.uk XML prefixes the same elements
+# with a namespace, <leg:Superior> and <xhtml:tr>, where the as-made XML does
+# not, so every pattern allows an optional prefix.
+_NS = r"(?:[A-Za-z][\w.-]*:)?"
+_SUPERIOR = re.compile(rf"<{_NS}(?:Superior|sup)\b[^>]*>(.*?)</{_NS}(?:Superior|sup)>", re.S)
 _TAG = re.compile(r"<[^>]+>")
-_TABULAR = re.compile(r"<Tabular[^>]*>(.*?)</Tabular>", re.S)
-_NUMBER = re.compile(r"<Number>(.*?)</Number>", re.S)
-_TITLE = re.compile(r"<Title>(.*?)</Title>", re.S)
-_ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.S)
-_CELL = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.S)
+_TABULAR = re.compile(rf"<{_NS}Tabular\b[^>]*>(.*?)</{_NS}Tabular>", re.S)
+_NUMBER = re.compile(rf"<{_NS}Number>(.*?)</{_NS}Number>", re.S)
+_TITLE = re.compile(rf"<{_NS}Title>(.*?)</{_NS}Title>", re.S)
+_ROW = re.compile(rf"<{_NS}tr\b[^>]*>(.*?)</{_NS}tr>", re.S)
+_CELL = re.compile(rf"<{_NS}t[dh]\b[^>]*>(.*?)</{_NS}t[dh]>", re.S)
 
 # 1 x 10^6, 1 × 10^6, 4 x 10^5, or a bare 10^-2
 _TIMES_POWER = re.compile(r"^([\d.,]+)\s*[x×]\s*10\^(-?\d+)$")
@@ -136,7 +144,14 @@ def check_regulatory(values: dict[str, float], label: str) -> None:
 USER_AGENT = "Mozilla/5.0 (compatible; radiological-material-clearance-finder)"
 
 
-def fetch(url: str, *, timeout: float = 120.0, attempts: int = 4, encoding: str = "utf-8") -> str:
+def fetch(
+    url: str,
+    *,
+    timeout: float = 120.0,
+    attempts: int = 4,
+    encoding: str = "utf-8",
+    headers: dict[str, str] | None = None,
+) -> str:
     """Fetch a regulatory source, retrying on transient failures.
 
     These are government and institutional sites, and reaching them from a CI
@@ -151,6 +166,8 @@ def fetch(url: str, *, timeout: float = 120.0, attempts: int = 4, encoding: str 
         attempts: How many times to try before raising.
         encoding: Character set of the response. The German source is
             ISO-8859-1 and decoding it as UTF-8 fails on the first umlaut.
+        headers: Extra request headers, for a service that picks the format
+            by content negotiation.
 
     Returns:
         The decoded body.
@@ -158,7 +175,7 @@ def fetch(url: str, *, timeout: float = 120.0, attempts: int = 4, encoding: str 
     Raises:
         RuntimeError: If every attempt fails, naming the URL and the last error.
     """
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     last = None
     for attempt in range(1, attempts + 1):
         try:
@@ -189,3 +206,183 @@ def portable_origin(path: Path, package: str = "openmc") -> str:
         last = len(parts) - 1 - parts[::-1].index(package)
         return "/".join(parts[last:])
     return Path(path).name
+
+
+# ----------------------------------------------------------------------
+# nuclide names
+# ----------------------------------------------------------------------
+
+#: Names a regulation uses for a state other than the one the name now denotes.
+#:
+#: The tables that descend from the IAEA Basic Safety Standards carry the
+#: nuclide list of ICRP Publication 38, in which "Nb-98" is the 51.3 minute
+#: state. Current evaluations call that state Nb-98m and give the name Nb-98 to
+#: the 2.86 second ground state, which no regulation has any reason to list. The
+#: German StrlSchV, which was re-keyed, lists the same value under Nb-98m. Left
+#: alone, the row lands on the 2.86 s state and the state the regulation means
+#: has no limit at all.
+#:
+#: This is a reading of a name, not of a value, and it is kept as an explicit
+#: list so that every entry can be checked rather than a rule that guesses.
+REGULATORY_ALIASES = {"Nb98": "Nb98_m1"}
+
+#: A cell that starts like "Co-60" or "Ag-108m". Used only to decide whether a
+#: row that failed to parse deserves a loud failure.
+_LOOKS_LIKE_NUCLIDE = re.compile(r"^[A-Z][a-z]?-\d{1,3}")
+
+
+def looks_like_nuclide(cell: str) -> bool:
+    """Whether a cell reads like a nuclide name, parseable or not."""
+    return bool(_LOOKS_LIKE_NUCLIDE.match(cell.strip()))
+
+
+class Skipped:
+    """Rows a builder passed over because the first cell is not a nuclide.
+
+    Every builder skips header rows, footnotes and prose this way, and that is
+    right. The danger is a real row skipped for the same reason: a name written
+    in a form the parser does not know drops its limit without a trace, and the
+    only thing that would notice is a row count taken from the parser's own
+    output. So the skipped cells are collected, printed, and any that reads
+    like a nuclide fails the build unless it is on the builder's own list of
+    known non-nuclides.
+    """
+
+    def __init__(self, label: str, known: tuple[str, ...] = ()):
+        self.label = label
+        self.known = known
+        self.cells: list[str] = []
+
+    def add(self, cell: str) -> None:
+        cell = cell.strip()
+        if cell and cell not in self.cells:
+            self.cells.append(cell)
+
+    def suspicious(self) -> list[str]:
+        return [
+            cell for cell in self.cells
+            if looks_like_nuclide(cell) and not any(k in cell for k in self.known)
+        ]
+
+    def report(self) -> None:
+        """Print what was skipped, and fail on anything that reads like a nuclide."""
+        suspicious = self.suspicious()
+        print(f"{self.label}: skipped {len(self.cells)} distinct non-nuclide "
+              f"cell(s), {len(suspicious)} of which read like a nuclide")
+        if suspicious:
+            raise SystemExit(
+                f"{self.label}: {len(suspicious)} cell(s) start with what reads like "
+                f"a nuclide name but could not be parsed, so their limits would be "
+                f"dropped silently: {suspicious[:12]}"
+            )
+
+
+def read_nuclide(cell: str, skipped: Skipped | None = None) -> tuple[str, str | None]:
+    """Read a regulatory nuclide name, applying `REGULATORY_ALIASES`.
+
+    Returns:
+        ``(canonical name, marker)`` as ``nuclide.parse_regulatory`` does.
+
+    Raises:
+        NuclideNameError: If the cell is not a nuclide. The cell is recorded in
+            ``skipped`` first, so the caller's ``continue`` leaves a trace.
+    """
+    from radiological_material_clearance_finder import nuclide as nuc
+
+    try:
+        name, marker = nuc.parse_regulatory(cell)
+    except nuc.NuclideNameError:
+        if skipped is not None:
+            skipped.add(cell)
+        raise
+    return REGULATORY_ALIASES.get(name, name), marker
+
+
+def checkout_half_lives() -> dict[str, float]:
+    """Half-lives in seconds from this checkout's ``half_life.json``.
+
+    Read from the file rather than through the installed package, so a builder's
+    output depends on the checkout it sits in and not on whichever wheel happens
+    to be installed.
+    """
+    import json
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "crates" / "radiological-material-clearance-finder" / "data" / "half_life.json"
+    )
+    return json.loads(path.read_text())["values"]
+
+
+def check_isomer_states(names, label: str) -> list[str]:
+    """Report listed states that look like the wrong member of an isomer pair.
+
+    A regulation lists a nuclide because it lasts long enough to matter, so a
+    listed state that lasts under ten minutes, and a hundredth as long as an
+    unlisted isomer of the same nuclide, is more likely a naming difference than
+    a real choice. Longer lived pairs are left alone, since tables do list the
+    74 day Ir-192 without its 241 year isomer on purpose. Nb-98 in
+    the BSS family of tables is the known case and is handled by
+    `REGULATORY_ALIASES`. Anything this prints is a candidate for that list,
+    to be checked against the source by a person, and is not changed here.
+    """
+    half_lives = checkout_half_lives()
+    names = {name for name in names if not name.endswith("_sec")}
+    flagged = []
+    for name in sorted(names):
+        own = half_lives.get(name)
+        if own is None or own >= 600.0:
+            continue
+        base = name.split("_m")[0]
+        for sibling in (base, f"{base}_m1", f"{base}_m2"):
+            if sibling == name or sibling in names:
+                continue
+            other = half_lives.get(sibling)
+            if other is not None and other >= 600.0 and other > 100.0 * own:
+                flagged.append(
+                    f"{name} ({own:.3g} s) is listed but {sibling} ({other:.3g} s) is not"
+                )
+    if flagged:
+        print(f"{label}: {len(flagged)} listed state(s) last under ten minutes while "
+              f"an unlisted isomer lasts far longer, check the naming against the source:")
+        for line in flagged:
+            print(f"    {line}")
+    return flagged
+
+
+def check_heading(cells: list[str], column: int, fragments: tuple[str, ...], label: str) -> None:
+    """Confirm a header cell still says what the column is read as.
+
+    A column picked by position reads a full, plausible, wrong table the day a
+    column is inserted upstream. The heading is the only thing tying an index to
+    its meaning.
+    """
+    found = cells[column].lower() if len(cells) > column else ""
+    missing = [f for f in fragments if f.lower() not in found]
+    if missing:
+        raise SystemExit(
+            f"{label}: column {column} is expected to be headed with {fragments!r} "
+            f"but its heading is {found!r}. The source layout has changed, so "
+            f"reading it by position would take values from the wrong column."
+        )
+
+
+def retrieved_date(path: Path, set_name: str, downloaded: bool) -> str:
+    """The date to record as when a set's source was read.
+
+    Only a download is a retrieval. A build from a cached copy, or from values
+    held in the script, keeps the date already recorded, so that re-running a
+    builder offline does not claim the source was re-read today and does not
+    churn the file.
+    """
+    import json
+    from datetime import date
+
+    if not downloaded and Path(path).exists():
+        try:
+            for entry in json.loads(Path(path).read_text()).get("sets", []):
+                if entry.get("name") == set_name and entry.get("retrieved"):
+                    return entry["retrieved"]
+        except (ValueError, OSError):
+            pass
+    return date.today().isoformat()

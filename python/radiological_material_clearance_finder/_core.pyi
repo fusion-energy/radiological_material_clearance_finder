@@ -285,7 +285,7 @@ def clearable_routes(
 UK_LLW_ALPHA_BQ_PER_G: float
 UK_LLW_BETA_GAMMA_BQ_PER_G: float
 UK_HIGH_VOLUME_VLLW_BQ_PER_G: float
-UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G: float
+UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G: float
 
 class UKWasteCategory:
     @property
@@ -295,7 +295,7 @@ class UKWasteCategory:
     @property
     def beta_gamma(self) -> float: ...
     @property
-    def tritium_and_c14(self) -> float: ...
+    def tritium(self) -> float: ...
     @property
     def total(self) -> float: ...
     @property

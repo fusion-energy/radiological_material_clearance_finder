@@ -62,8 +62,8 @@ fn the_shipped_sets_load_with_the_sizes_the_sources_hold() {
         ("UK_EPR16_out_of_scope", 282),
         ("UK_IRR17_notification", 300),
         ("StrlSchV_unrestricted", 763),
-        ("EU_BSS_clearance", 291),
-        ("IAEA_GSR3_clearance", 257),
+        ("EU_BSS_clearance", 287),
+        ("IAEA_GSR3_clearance", 287),
         ("Fetter", 81),
     ] {
         assert_eq!(get_limit_set(name).unwrap().limits().len(), count, "{name}");

@@ -88,7 +88,7 @@ Its output, pasted verbatim:
 | `UK_IRR17_notification` | Bq/g | 300 | 0.01 Bq/g | Ionising Radiations Regulations 2017, Schedule 7, Part 1 column 2 |
 | `UK_IRR17_registration` | Bq/g | 300 | 0.1 Bq/g | Ionising Radiations Regulations 2017, Schedule 7, Part 1 column 4 |
 | `UK_LLW` | Bq/g | gross alpha, beta_gamma | none | Policy for the Long Term Management of Solid Low Level Radioactive Waste in the United Kingdom (Defra, DTI and the Devolved Administrations, 2007) |
-| `UK_VLLW` | Bq/g | gross H3_C14, total_excluding_H3_C14 | none | Policy for the Long Term Management of Solid Low Level Radioactive Waste in the United Kingdom (Defra, DTI and the Devolved Administrations, 2007) |
+| `UK_VLLW` | Bq/g | gross H3, total_excluding_H3 | none | Policy for the Long Term Management of Solid Low Level Radioactive Waste in the United Kingdom (Defra, DTI and the Devolved Administrations, 2007) |
 
 ### US
 
@@ -151,8 +151,8 @@ that have not been processed for their radioactive, fissile or fertile propertie
 The **Policy for the Long Term Management of Solid Low Level Radioactive Waste** (Defra,
 DTI and the Devolved Administrations, 2007) is disposal classification. `UK_LLW` is the upper
 bound of low level waste, 4 GBq/te alpha or 12 GBq/te beta and gamma, and `UK_VLLW` the upper
-bound of high volume very low level waste, 4 MBq/te with a 40 MBq/te allowance shared by
-tritium and carbon-14. Neither limits each nuclide. Each threshold caps the summed activity
+bound of high volume very low level waste, 4 MBq/te with 40 MBq/te allowed for tritium alone;
+carbon-14 counts towards the 4 MBq/te. Neither limits each nuclide. Each threshold caps the summed activity
 of a group, held in the set's `gross_limits`, and each is a test of its own, so the index is
 the largest of their ratios rather than their sum, and `result.gross` gives every one:
 

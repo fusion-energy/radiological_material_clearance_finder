@@ -23,17 +23,28 @@ import argparse
 import json
 import re
 import sys
-import urllib.request
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from _tables import fetch as _fetch  # noqa: E402
-from _tables import check_regulatory, parse_value, rows, tabulars  # noqa: E402
+from _tables import (  # noqa: E402
+    Skipped,
+    check_heading,
+    check_isomer_states,
+    check_regulatory,
+    parse_value,
+    read_nuclide,
+    retrieved_date,
+    rows,
+    tabulars,
+)
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
-URL = "https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23/data.xml"
+# The revised text, as amended, and not the draft instrument (ukdsi) this was
+# first built from. S.I. 2018/428 substituted Table 2 outright and changed
+# figures in Tables 1, 5 and 8 on 2 May 2018, so the draft is a different table:
+# 177 of its 282 Table 2 values differ from the law in force.
+URL = "https://www.legislation.gov.uk/uksi/2016/1154/schedule/23/data.xml"
 DATA = Path(__file__).resolve().parents[1] / "crates" / "radiological-material-clearance-finder" / "data" / "limits"
 
 CITATION = "Environmental Permitting (England and Wales) Regulations 2016, Schedule 23"
@@ -46,13 +57,20 @@ def fetch(url: str) -> str:
     return _fetch(url)
 
 
+#: First cells that read like a nuclide and are not one. Table 5 lists neutron
+#: sources and a few forms by name.
+KNOWN_NON_NUCLIDES: tuple[str, ...] = ()
+
+SKIPPED = Skipped("EPR16 Schedule 23", KNOWN_NON_NUCLIDES)
+
+
 def nuclide_rows(table_body: str):
     """Yield ``(canonical_key, marker, cells)`` for rows that start with a nuclide."""
     for cells in rows(table_body):
         if not cells:
             continue
         try:
-            name, marker = nuc.parse_regulatory(cells[0])
+            name, marker = read_nuclide(cells[0], SKIPPED)
         except nuc.NuclideNameError:
             continue
         key = f"{name}_sec" if marker == "sec" else name
@@ -124,7 +142,7 @@ def parse_daughters(table_body: str) -> tuple[dict, dict]:
         if len(cells) < 2:
             continue
         try:
-            parent, marker = nuc.parse_regulatory(cells[0])
+            parent, marker = read_nuclide(cells[0], SKIPPED)
         except nuc.NuclideNameError:
             continue
         daughters = sec if marker == "sec" else plus
@@ -139,7 +157,7 @@ def parse_daughters(table_body: str) -> tuple[dict, dict]:
             if not piece:
                 continue
             try:
-                child, _ = nuc.parse_regulatory(piece)
+                child, _ = read_nuclide(piece, SKIPPED)
             except nuc.NuclideNameError:
                 continue
             names.append(child)
@@ -186,7 +204,7 @@ def check_markers_have_daughters(table_body: str, maps: tuple, label: str) -> No
     for _key, marker, cells in nuclide_rows(table_body):
         if marker is None:
             continue
-        parent, _ = nuc.parse_regulatory(cells[0])
+        parent, _ = read_nuclide(cells[0])
         if parent not in (sec if marker == "sec" else plus):
             missing.append(cells[0])
     if missing:
@@ -196,16 +214,54 @@ def check_markers_have_daughters(table_body: str, maps: tuple, label: str) -> No
         )
 
 
+#: The title each table number must carry. Tables are found by number, and a
+#: table inserted by amendment (Table 4A was) shifts nothing as long as the
+#: numbers still mean what they did, which the titles confirm.
+TITLES = {
+    "Table 1": "NORM industrial activities",
+    "Table 2": "Concentration of radionuclides",
+    "Table 3": "secular equilibrium",
+    "Table 5": "values of quantities and concentrations",
+    "Table 8": "secular equilibrium",
+}
+
+
+def header(table_body: str) -> list[str]:
+    """The first row of a table, which carries the column headings."""
+    table = rows(table_body)
+    return table[0] if table else []
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cached", type=Path, help="local copy of the XML instead of downloading")
     args = parser.parse_args()
 
     document = args.cached.read_text() if args.cached else fetch(URL)
-    tables = {number: (title, body) for number, title, body in tabulars(document)}
-    for required in ("Table 1", "Table 2", "Table 3"):
+    tables: dict[str, tuple[str, str]] = {}
+    for number, title, body in tabulars(document):
+        # Keyed by the table's own number, so a second table carrying a number
+        # already seen would silently replace the first.
+        if number in tables:
+            raise SystemExit(
+                f"two tables are numbered {number!r} in the source, so the one this "
+                f"script means cannot be told apart by number"
+            )
+        tables[number] = (title, body)
+    for required, expected_title in TITLES.items():
         if required not in tables:
+            if required in ("Table 5", "Table 8"):
+                continue
             raise SystemExit(f"{required} not found in the source document")
+        title = tables[required][0]
+        if expected_title.lower() not in title.lower():
+            raise SystemExit(
+                f"{required} is titled {title!r}, but this script reads it as "
+                f"{expected_title!r}. The tables have been renumbered."
+            )
+
+    def retrieved(name: str) -> str:
+        return retrieved_date(DATA / "uk_epr16.json", name, downloaded=args.cached is None)
 
     _, table1 = tables["Table 1"]
     _, table2 = tables["Table 2"]
@@ -216,6 +272,8 @@ def main() -> None:
     check_markers_have_daughters(table2, daughters, "Table 2")
     check_markers_have_daughters(table1, daughters, "Table 1")
 
+    check_heading(header(table2), 1, ("concentration", "bq/g"), "EPR16 Table 2")
+    check_heading(header(table1), 1, ("solid", "bq/g"), "EPR16 Table 1")
     artificial, artificial_alt = parse_limits(table2, 1, "EPR16 Table 2")
     catch_all = find_catch_all(table2)
     if catch_all is None:
@@ -237,8 +295,8 @@ def main() -> None:
             "min_half_life_scope": SHORT_HALF_LIFE_SCOPE,
             "threshold": 1.0,
             "source": f"{CITATION}, Part 3 Table 2",
-            "url": "https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23",
-            "retrieved": date.today().isoformat(),
+            "url": "https://www.legislation.gov.uk/uksi/2016/1154/schedule/23",
+            "retrieved": retrieved("UK_EPR16_out_of_scope"),
             "notes": (
                 "Below these concentrations a substance is not radioactive material "
                 "or radioactive waste, which is the UK equivalent of clearance. The "
@@ -246,12 +304,13 @@ def main() -> None:
                 "the table does not list, so unlisted nuclides are limited rather than "
                 "unregulated. Part 2 paragraph 7 places a substance outside the "
                 "regulation when none of its radionuclides has a half-life exceeding "
-                "100 seconds, which is a test on the whole material. These values "
-                "are a separate derivation from the exemption values of EU directive "
-                "2013/59/Euratom Annex VII, based on a 10 microsievert per year dose "
-                "criterion via Euratom RP 122 part 1, and are generally ten times "
-                "stricter, so they are not expected to match EU_BSS_clearance or "
-                "UK_IRR17_notification."
+                "100 seconds, which is a test on the whole material. The table "
+                "is the one substituted on 2 May 2018 by S.I. 2018/428, read from the "
+                "revised text of the regulations and not from the 2016 instrument as "
+                "made. It is a separate derivation from the values of EU directive "
+                "2013/59/Euratom Annex VII Table A, based on a 10 microsievert per "
+                "year dose criterion via Euratom RP 122 part 1, so it is not expected "
+                "to match EU_BSS_clearance or UK_IRR17_notification value for value."
             ),
         },
         {
@@ -265,8 +324,8 @@ def main() -> None:
             "secular_equilibrium_sec": sec_daughters,
             "threshold": 1.0,
             "source": f"{CITATION}, Part 3 Table 1",
-            "url": "https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23",
-            "retrieved": date.today().isoformat(),
+            "url": "https://www.legislation.gov.uk/uksi/2016/1154/schedule/23",
+            "retrieved": retrieved("UK_EPR16_norm"),
             "notes": (
                 "Applies to naturally occurring radionuclides in a NORM industrial "
                 "activity, not to artificial ones. Entries keyed with a _sec suffix "
@@ -293,6 +352,7 @@ def main() -> None:
         part6_daughters = parse_daughters(table8)
         part6_plus, part6_sec = part6_daughters
         check_markers_have_daughters(table5, part6_daughters, "Table 5")
+        check_heading(header(table5), 2, ("maximum concentration", "bq/g"), "EPR16 Table 5")
         material_conc, material_alt = parse_limits(table5, 2, "EPR16 Table 5 concentration")
         if material_conc:
             sets.append(
@@ -307,8 +367,8 @@ def main() -> None:
                     "secular_equilibrium_sec": part6_sec,
                     "threshold": 1.0,
                     "source": f"{CITATION}, Part 6 Table 5",
-                    "url": "https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23",
-                    "retrieved": date.today().isoformat(),
+                    "url": "https://www.legislation.gov.uk/uksi/2016/1154/schedule/23",
+                    "retrieved": retrieved("UK_EPR16_exempt_material"),
                     "notes": (
                         "Exemption from the need for a permit to keep and use "
                         "radioactive material. The regulation pairs this concentration "
@@ -320,6 +380,10 @@ def main() -> None:
                     ),
                 }
             )
+
+    SKIPPED.report()
+    for entry in sets:
+        check_isomer_states(entry["limits"], entry["name"])
 
     payload = {"_generated_by": "tools/build_uk_epr16.py", "_url": URL, "sets": sets}
     (DATA / "uk_epr16.json").write_text(json.dumps(payload, indent=1) + "\n")

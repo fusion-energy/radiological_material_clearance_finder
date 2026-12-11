@@ -8,12 +8,12 @@ It exists because the arithmetic is trivial and the tables are not. An
 activation calculation hands you a few hundred nuclides; the regulation hands
 you a table with its own units, its own catch-all rules, its own list of
 daughters a parent already accounts for, and its own idea of what is in scope at
-all. This package implements the arithmetic once and treats all 22 tables
+all. This package implements the arithmetic once and treats all 24 tables
 (4706 limit values) as data, generated from the official sources.
 
 ## Install
 
-Not on PyPI yet, so install from a checkout:
+Install from PyPI:
 
 ```bash
 pip install radiological-material-clearance-finder
@@ -38,7 +38,7 @@ print(result.clearable)
 print(result)
 ```
 
-```
+```text
 11.244691988476553
 False
 UK_EPR16_out_of_scope: index 11.24 of 1  [NOT CLEARABLE]
@@ -56,8 +56,8 @@ from radiological_material_clearance_finder import clearable_routes
 print(clearable_routes(steel))
 ```
 
-```
-['UK_EPR16_norm', 'UK_IRR17_natural', 'StrlSchV_exemption_activity', 'UK_EPR16_exempt_material', 'UK_IRR17_registration', 'StrlSchV_incineration_100', 'StrlSchV_landfill_100', 'StrlSchV_landfill_1000', 'StrlSchV_incineration_1000']
+```text
+['UK_EPR16_norm', 'UK_IRR17_natural', 'UK_LLW', 'StrlSchV_exemption_activity', 'UK_EPR16_exempt_material', 'UK_IRR17_registration', 'StrlSchV_incineration_100', 'StrlSchV_landfill_100', 'UK_VLLW', 'StrlSchV_landfill_1000', 'StrlSchV_incineration_1000']
 ```
 
 Two of those are not the good news they look like. See
@@ -114,11 +114,11 @@ print(limits.retrieved)
 print(limits.limits["Co60"], limits.units)
 ```
 
-```
+```text
 Metal scrap for recycling
 Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 14
 https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html
-2026-09-10
+2026-09-18
 0.6 Bq/g
 ```
 
@@ -140,7 +140,7 @@ print(norm)
 print(norm.uncovered_fraction)
 ```
 
-```
+```text
 UK_EPR16_norm: index 0 of 1  [CLEARABLE]
   2 nuclide(s) with no limit, 100.00% of total activity
 1.0
@@ -180,8 +180,9 @@ therefore carries its own, so no decay chain is assumed on your behalf.
 The US sets agree with `openmc.Material.waste_disposal_rating` to floating point
 round-off, all 81 Fetter lower bounds match the 1990 paper, the IAEA PDF
 extraction and the EU XHTML parse agree on all 257 values they have in common by
-independent routes, and four regulatory tables re-derived from the live sources
-match the committed data. The suite currently stands at 277 tests, all passing.
+independent routes, and five regulatory tables re-derived from the live sources
+match the committed data. The snippets on these pages are run by the test suite,
+which fails if any of them prints something other than what is shown.
 
 All of that is machine-to-machine agreement. No human has checked any of these
 tables against the published regulations, and this package is not a substitute
@@ -192,7 +193,7 @@ for reading them or for your own regulatory advice.
 - [API reference](api/index.md), the package overview and every public symbol.
 - [Material](api/material.md) for the five ways to build an inventory: atom
   counts, atom densities, specific activities, masses and mass fractions.
-- [Limit sets](api/limits.md) for the 22 shipped sets, their provenance, and
+- [Limit sets](api/limits.md) for the 24 shipped sets, their provenance, and
   registering your own.
 - [Cooling](api/cooling.md) for `time_to_clear`, which interpolates a crossing
   time from a series of cooled materials and refuses to report one that ingrowth

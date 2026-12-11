@@ -7,7 +7,7 @@ and report clearance indexes without a round trip through Python.
 
 ```toml
 [dependencies]
-radiological-material-clearance-finder = "0.1"
+radiological-material-clearance-finder = "0.2"
 ```
 
 The regulatory tables, and the ENDF/B-VIII.0 half-lives and AME2020 masses, are
@@ -66,7 +66,7 @@ purpose.
 | `Material(atoms, density=, volume=)` | `Material::from_atom_counts(atoms)?.with_density(d)?.with_volume(v)?` |
 | `Material.from_atom_densities`, `from_masses`, ... | `Material::from_atom_densities`, `from_masses`, ... |
 | `material.activity("Ci/m3", by_nuclide=True)` | `material.activities(ActivityUnit::CiPerM3)?` |
-| `clearance_index(m, "name", metal=True)` | `clearance_index(&m, &get_limit_set("name")?, ClearanceOptions { metal: true, ..Default::default() })?` |
+| `clearance_index(m, "name", metal=True)` | `clearance_index(&m, &*get_limit_set("name")?, ClearanceOptions { metal: true, ..Default::default() })?` |
 | `LimitSet(name=..., limits=...)` | `LimitSet::new(LimitSetData { .. })?` |
 | `register_limit_set(s)` (warns on shadowing) | `register_limit_set(s)` returns `true` on shadowing |
 | `time_to_clear({t: m, ...}, set)` | `time_to_clear([(t, &m), ...], &set, options, allow_ingrowth)?` |

@@ -310,13 +310,26 @@ impl Material {
     /// that is entirely radioactive makes every specific activity too high by
     /// the ratio of true mass to retained mass. A pure source is legitimate, so
     /// a single nuclide never counts, and this is advice rather than an error.
+    /// Only nuclides with a positive amount are considered, so a stable entry
+    /// of zero does not make a truncated inventory look complete.
     pub fn looks_truncated(&self) -> bool {
-        if self.amounts.len() < 2 || self.basis == Basis::SpecificActivities {
+        if self.basis == Basis::SpecificActivities || self.present_nuclides().count() < 2 {
             return false;
         }
-        self.amounts
-            .keys()
+        self.present_nuclides()
             .all(|n| matches!(self.decay_data.half_life_canonical(n), Ok(Some(_))))
+    }
+
+    /// The nuclides with a positive amount or activity.
+    ///
+    /// An entry of zero says the nuclide is absent, so a test of what the
+    /// material contains must not see it: listing `Co60: 0.0` should change
+    /// nothing.
+    pub(crate) fn present_nuclides(&self) -> impl Iterator<Item = &str> {
+        self.amounts
+            .iter()
+            .filter(|(_, &amount)| amount > 0.0)
+            .map(|(n, _)| n.as_str())
     }
 
     /// The nuclides present, in canonical form, sorted.

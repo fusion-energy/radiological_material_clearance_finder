@@ -381,12 +381,31 @@ impl PyDecayData {
     ///     A `DecayData` using the chain's half-lives.
     ///
     /// Raises:
-    ///     ValueError: If the file is not a readable chain, or a half-life is
-    ///         not a positive finite number.
+    ///     FileNotFoundError: If there is no file at ``path``.
+    ///     OSError: If the file cannot be read for another reason, as the
+    ///         subclass matching the cause, such as ``PermissionError``.
+    ///     ValueError: If the file is not text, is not a readable chain, or a
+    ///         half-life is not a positive finite number.
     #[staticmethod]
-    fn from_chain_xml(path: PathBuf) -> PyResult<Self> {
+    fn from_chain_xml(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
+        // Read here rather than in the core, whose `Error::Io` keeps only a
+        // message. With the errno in hand Python picks the OSError subclass
+        // itself and fills in `errno` and `filename`, as `open` would.
+        let text = std::fs::read_to_string(&path).map_err(|e| match e.raw_os_error() {
+            Some(code) => {
+                let reason = py
+                    .import("os")
+                    .and_then(|os| os.call_method1("strerror", (code,)))
+                    .and_then(|s| s.extract::<String>())
+                    .unwrap_or_else(|_| e.to_string());
+                PyOSError::new_err((code, reason, path.display().to_string()))
+            }
+            None => PyValueError::new_err(format!("cannot read {}: {e}", path.display())),
+        })?;
         Ok(PyDecayData {
-            inner: Arc::new(DecayData::from_chain_xml(path).py_err()?),
+            inner: Arc::new(
+                DecayData::from_chain_xml_str(&text, &path.display().to_string()).py_err()?,
+            ),
         })
     }
 
@@ -1435,19 +1454,16 @@ impl PyLimitSet {
 
     /// The number of limits the set holds: one per nuclide limited, not
     /// counting whole chain variants, plus one per gross limit.
+    ///
+    /// A nuclide limited per gram counts like any other, so the length agrees
+    /// with the count the repr gives.
     fn __len__(&self) -> usize {
-        let per_nuclide = self
-            .inner
-            .limits()
-            .keys()
-            .filter(|n| !n.ends_with("_sec"))
-            .count();
-        per_nuclide + self.inner.gross_limits().len()
+        self.inner.len()
     }
 
     /// Always true. Without this a set would be falsy whenever ``len`` is zero,
     /// so ``if limit_set:`` would skip a set that limits only through its
-    /// catch-all or per-gram values.
+    /// catch-all, metal rows or dynamic rule.
     fn __bool__(&self) -> bool {
         true
     }
@@ -1933,6 +1949,10 @@ fn clearance_index(
 ///
 /// Returns:
 ///     Results keyed by limit set name.
+///
+/// Raises:
+///     InsufficientDataError: If the material has no nuclides or no mass, so
+///         there is nothing to assess against any set.
 #[pyfunction]
 #[pyo3(signature = (material, names=None, *, metal=false, apply_default_limit=true, exclude_daughters=true))]
 fn clearance_indices<'py>(
@@ -1969,6 +1989,10 @@ fn clearance_indices<'py>(
 ///
 /// Returns:
 ///     Names of the sets whose index is below their threshold.
+///
+/// Raises:
+///     InsufficientDataError: If the material has no nuclides or no mass, so
+///         there is nothing to assess against any set.
 #[pyfunction]
 #[pyo3(signature = (material, names=None, *, metal=false, apply_default_limit=true, exclude_daughters=true))]
 fn clearable_routes(
@@ -2173,8 +2197,12 @@ fn _rebuild_uk_waste_category(
 /// 12 GBq/te beta and gamma, and high volume VLLW as not exceeding 4 MBq/te
 /// total activity, with tritium allowed to 40 MBq/te.
 ///
-/// Two limits of this classification are worth stating rather than hiding.
-/// The low volume VLLW category ("dustbin disposal") is defined per 0.1 cubic
+/// Three limits of this classification are worth stating rather than hiding.
+/// There is no category for material that is not radioactive waste, so a
+/// material with no activity at all still comes back as ``VLLW``, the lowest
+/// category returned, with a reason that says it has no activity. Whether
+/// material is out of scope or exempt is a question for the clearance limit
+/// sets, not this function. The low volume VLLW category ("dustbin disposal") is defined per 0.1 cubic
 /// metre and per item, so it is a property of a consignment rather than of a
 /// material and is not decided here. The boundary above which waste becomes
 /// high level rather than intermediate is a thermal one, about 2 kW/m3, and
@@ -2312,9 +2340,12 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     // KeyError shows a lone argument as its repr, which wraps these messages
     // in quotes and escapes the ones inside. Show the message as written.
+    // Evaluated in globals of its own: with none given the lambda would take
+    // `__main__`'s, and a script that rebinds `str` or `len` at top level would
+    // break `str(error)`.
     let plain = py.eval(
         c"lambda self: self.args[0] if len(self.args) == 1 and isinstance(self.args[0], str) else KeyError.__str__(self)",
-        None,
+        Some(&PyDict::new(py)),
         None,
     )?;
     py.get_type::<UnknownNuclideError>()

@@ -333,7 +333,10 @@ fn out_of_scope(material: &Material, set: &LimitSet) -> Result<bool> {
         return Ok(false);
     };
     let mut any = false;
-    for name in material.nuclides() {
+    // Only what the material actually contains counts. An entry of zero is an
+    // absent nuclide, and must neither keep the material in scope nor stand in
+    // for the radionuclide the rule needs.
+    for name in material.present_nuclides() {
         match material.decay_data().half_life_canonical(name) {
             Ok(Some(t)) if t > scope => return Ok(false),
             Ok(Some(_)) => any = true,
@@ -868,7 +871,9 @@ pub fn clearance_index(
 /// `names` defaults to every registered set. Sets whose units the material
 /// cannot supply, such as a volumetric set for a material with no density, are
 /// skipped rather than failing, so one missing density does not hide every
-/// result that does not need it. Results are in the order of `names`.
+/// result that does not need it. Results are in the order of `names`. A
+/// material with no nuclides or no mass is an error, as it is for
+/// [`clearance_index`].
 pub fn clearance_indices(
     material: &Material,
     names: Option<&[&str]>,
@@ -882,6 +887,11 @@ pub fn clearance_indices(
             all.iter().map(String::as_str).collect()
         }
     };
+    // A material with nothing to assess fails the same way for every set, and
+    // skipping them all would return an empty list that reads as "no set
+    // applies". Raise it here, as `clearance_index` does, so the skip below
+    // only ever means a set's units could not be supplied.
+    material.specific_activities()?;
     let mut results = Vec::with_capacity(names.len());
     for name in names {
         match clearance_index(material, &*get_limit_set(name)?, options) {
@@ -895,7 +905,9 @@ pub fn clearance_indices(
 
 /// The limit sets this material already meets, best margin first.
 ///
-/// `names` defaults to every registered set.
+/// `names` defaults to every registered set. Fails where [`clearance_indices`]
+/// does, so a material with nothing to assess is an error rather than an
+/// empty list.
 pub fn clearable_routes(
     material: &Material,
     names: Option<&[&str]>,

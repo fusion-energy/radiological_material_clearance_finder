@@ -6,6 +6,8 @@ everything else works with no OpenMC present.
 """
 from __future__ import annotations
 
+import operator
+
 from .material import Material
 
 __all__ = ["from_openmc_material", "from_depletion_results"]
@@ -103,15 +105,26 @@ def from_depletion_results(
     Raises:
         KeyError: If the material is not in the results.
         ValueError: If the depletion ends with the source still on, so there is
-            nothing after the irradiation, or ``cooling_start`` is not the index
-            of a result.
+            nothing after the irradiation, ``cooling_start`` is not the index
+            of a result, or the results are empty.
     """
     count = len(results)
+    if count == 0:
+        raise ValueError("the depletion results are empty, so there is no result to start from")
     if cooling_start is None:
         cooling_start = _first_cooling_step(results)
-    elif isinstance(cooling_start, bool) or not isinstance(cooling_start, int):
-        raise ValueError(f"cooling_start must be an integer index, got {cooling_start!r}")
-    elif not 0 <= cooling_start < count:
+    else:
+        # Anything that is an index, such as a numpy integer, but not a bool,
+        # which is an int to Python and never meant as one here.
+        try:
+            if isinstance(cooling_start, bool):
+                raise TypeError
+            cooling_start = operator.index(cooling_start)
+        except TypeError:
+            raise ValueError(
+                f"cooling_start must be an integer index, got {cooling_start!r}"
+            ) from None
+    if not 0 <= cooling_start < count:
         raise ValueError(
             f"cooling_start {cooling_start} is not the index of one of the {count} results"
         )

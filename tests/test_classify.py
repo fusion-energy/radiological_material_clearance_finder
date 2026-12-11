@@ -332,3 +332,14 @@ def test_nrc_boundaries_follow_the_wording_of_the_regulation(
     curies_per_cubic_metre, expected
 ):
     assert nrc_waste_class(unit_density(curies_per_cubic_metre)) == expected
+
+
+def test_an_inactive_material_is_said_to_have_no_activity():
+    """There is no category below VLLW, so the reason has to say it."""
+    result = uk_waste_category(Material({"Fe56": 1e22}))
+    assert result.category == "VLLW"
+    assert result.total == 0.0
+    assert "no activity" in result.reason
+    assert "not radioactive waste" in result.reason
+    assert "within the" not in result.reason
+    assert "within the high volume VLLW limit" in uk_waste_category(steel({"Co60": 0.5})).reason

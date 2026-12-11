@@ -486,16 +486,15 @@ fn an_empty_assay_is_not_a_clean_material() {
         clearance_index(&nothing, &set, ClearanceOptions::default()),
         Err(Error::InsufficientData(_))
     ));
-    assert!(
-        clearance_indices(&nothing, None, ClearanceOptions::default())
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        clearable_routes(&nothing, None, ClearanceOptions::default())
-            .unwrap()
-            .is_empty()
-    );
+    // Nor is it a material no set applies to, which an empty list would say.
+    assert!(matches!(
+        clearance_indices(&nothing, None, ClearanceOptions::default()),
+        Err(Error::InsufficientData(_))
+    ));
+    assert!(matches!(
+        clearable_routes(&nothing, None, ClearanceOptions::default()),
+        Err(Error::InsufficientData(_))
+    ));
     // A measured zero is a statement about the material, and does clear.
     assert!(assess(&assay(&[("Co60", 0.0)]), &set).clearable());
 }
@@ -683,4 +682,97 @@ fn a_total_activity_set_needs_the_mass_and_uses_it() {
     let limit = shipped.limits()["Co60"];
     let result = assess(&kilogram, &shipped);
     assert!(close(result.index, 1e4 / limit, 1e-12));
+}
+
+#[test]
+fn a_zero_amount_entry_does_not_change_the_scope_test() {
+    let set = get_limit_set("UK_EPR16_out_of_scope").unwrap();
+    // N-16 has a 7 second half-life, so nothing present outlives 100 seconds.
+    let short = Material::from_atom_counts([("Fe56", 1e22), ("N16", 1e3)]).unwrap();
+    assert!(assess(&short, &set).out_of_scope);
+    // Listing a long lived nuclide at zero says it is absent, and used to pull
+    // the material back into scope.
+    let listed = Material::from_atom_counts([("Fe56", 1e22), ("N16", 1e3), ("Co60", 0.0)]).unwrap();
+    assert!(assess(&listed, &set).out_of_scope);
+    // A short lived nuclide at zero is not a radionuclide the material
+    // contains, so the rule has nothing to be true of.
+    let none = Material::from_atom_counts([("Fe56", 1e22), ("N16", 0.0)]).unwrap();
+    assert!(!assess(&none, &set).out_of_scope);
+    // One that is present still decides it.
+    let long = Material::from_atom_counts([("Fe56", 1e22), ("N16", 1e3), ("Co60", 1.0)]).unwrap();
+    assert!(!assess(&long, &set).out_of_scope);
+    // The same for an assay, where the amounts are activities.
+    assert!(assess(&assay(&[("N16", 5.0), ("Co60", 0.0)]), &set).out_of_scope);
+    assert!(!assess(&assay(&[("N16", 0.0)]), &set).out_of_scope);
+}
+
+#[test]
+fn a_zero_amount_entry_does_not_change_whether_an_inventory_looks_truncated() {
+    let truncated = Material::from_atom_counts([("Co60", 1e9), ("Cs137", 1e9)]).unwrap();
+    assert!(truncated.looks_truncated());
+    // A stable nuclide listed at zero adds no mass.
+    let padded =
+        Material::from_atom_counts([("Co60", 1e9), ("Cs137", 1e9), ("Fe56", 0.0)]).unwrap();
+    assert!(padded.looks_truncated());
+    // And a radioactive one at zero does not turn a pure source into a mixture.
+    let source = Material::from_atom_counts([("Co60", 1e9), ("Cs137", 0.0)]).unwrap();
+    assert!(!source.looks_truncated());
+    let complete = Material::from_atom_counts([("Fe56", 1e22), ("Co60", 1e9)]).unwrap();
+    assert!(!complete.looks_truncated());
+}
+
+#[test]
+fn nothing_to_assess_is_an_error_for_many_sets_as_it_is_for_one() {
+    let options = ClearanceOptions::default();
+    let empty = Material::from_specific_activities(Vec::<(&str, f64)>::new()).unwrap();
+    let massless = Material::from_atom_counts([("Fe56", 0.0)]).unwrap();
+    for material in [&empty, &massless] {
+        let set = get_limit_set("IAEA_GSR3_clearance").unwrap();
+        assert!(matches!(
+            clearance_index(material, &set, options),
+            Err(Error::InsufficientData(_))
+        ));
+        assert!(matches!(
+            clearance_indices(material, None, options),
+            Err(Error::InsufficientData(_))
+        ));
+        assert!(matches!(
+            clearable_routes(material, None, options),
+            Err(Error::InsufficientData(_))
+        ));
+    }
+    // A set whose units the material cannot supply is still only skipped.
+    let no_density = assay(&[("Co60", 0.001)]);
+    let results = clearance_indices(
+        &no_density,
+        Some(&["IAEA_GSR3_clearance", "NRC_long"]),
+        options,
+    )
+    .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].limit_set, "IAEA_GSR3_clearance");
+    assert_eq!(
+        clearable_routes(
+            &no_density,
+            Some(&["IAEA_GSR3_clearance", "NRC_long"]),
+            options
+        )
+        .unwrap(),
+        ["IAEA_GSR3_clearance"]
+    );
+}
+
+#[test]
+fn an_inactive_material_is_said_to_have_no_activity() {
+    let inactive = Material::from_atom_counts([("Fe56", 1e22)]).unwrap();
+    let result = uk_waste_category(&inactive).unwrap();
+    // The enum has nothing below VLLW, so the reason carries it.
+    assert_eq!(result.category, UkCategory::Vllw);
+    assert_eq!(result.total, 0.0);
+    assert!(result.reason.contains("no activity"), "{}", result.reason);
+    assert!(result.reason.contains("not radioactive waste"));
+    assert!(!result.reason.contains("within the"));
+    // Any activity at all gets the ordinary reason.
+    let active = uk_waste_category(&assay(&[("Co60", 0.5)])).unwrap();
+    assert!(active.reason.contains("within the high volume VLLW limit"));
 }

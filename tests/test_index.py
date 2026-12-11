@@ -581,8 +581,11 @@ def test_an_empty_assay_is_not_a_clean_material():
     nothing = Material.from_specific_activities({})
     with pytest.raises(ValueError, match="no nuclides"):
         clearance_index(nothing, "UK_EPR16_out_of_scope")
-    assert clearance_indices(nothing) == {}
-    assert clearable_routes(nothing) == []
+    # Nor is it a material no set applies to, which an empty result would say.
+    with pytest.raises(ValueError, match="no nuclides"):
+        clearance_indices(nothing)
+    with pytest.raises(ValueError, match="no nuclides"):
+        clearable_routes(nothing)
     # A measured zero is a statement about the material, and does clear.
     assert clearance_index(
         Material.from_specific_activities({"Co60": 0.0}), "UK_EPR16_out_of_scope"

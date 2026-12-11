@@ -231,7 +231,12 @@ impl fmt::Display for UkWasteCategory {
 /// 12 GBq/te beta and gamma, and high volume VLLW as not exceeding 4 MBq/te
 /// total activity, with tritium, and only tritium, allowed to 40 MBq/te.
 ///
-/// Two limits of this classification are worth stating rather than hiding. The
+/// Three limits of this classification are worth stating rather than hiding.
+/// There is no category for material that is not radioactive waste, so a
+/// material with no activity at all still comes back as VLLW, the lowest
+/// category returned, with a reason that says it has no activity; whether
+/// material is out of scope or exempt is a question for the clearance limit
+/// sets, not this function. The
 /// low volume VLLW category ("dustbin disposal") is defined per 0.1 cubic metre
 /// and per item, so it is a property of a consignment rather than of a material
 /// and is not decided here. The boundary above which waste becomes high level
@@ -272,7 +277,16 @@ pub fn uk_waste_category(material: &Material) -> Result<UkWasteCategory> {
             .map(|(_, v)| v),
     );
 
-    let (category, reason) = if alpha > UK_LLW_ALPHA_BQ_PER_G {
+    let (category, reason) = if total <= 0.0 {
+        // There is no category below VLLW to return, so the reason has to carry
+        // the fact that nothing here is radioactive.
+        (
+            UkCategory::Vllw,
+            "the material has no activity, so on this basis it is not radioactive \
+             waste at all. VLLW is only the lowest category this function returns"
+                .to_string(),
+        )
+    } else if alpha > UK_LLW_ALPHA_BQ_PER_G {
         (
             UkCategory::Ilw,
             format!(

@@ -6,9 +6,19 @@
 United Kingdom* (Defra, DTI and the Devolved Administrations, 2007) defines its
 categories by gross activity rather than per nuclide: LLW is waste not
 exceeding 4 GBq/te alpha or 12 GBq/te beta and gamma, and high volume VLLW is
-waste not exceeding 4 MBq/te, with tritium and carbon-14 given a 40 MBq/te
-allowance of their own. Each threshold is a test of its own, so they become
-``gross_limits`` and the index is the largest of their ratios.
+waste not exceeding 4 MBq/te, with tritium alone allowed 40 MBq/te. Each
+threshold is a test of its own, so they become ``gross_limits`` and the index is
+the largest of their ratios.
+
+The tritium allowance is tritium's and not carbon-14's. Paragraph 5 of the
+policy statement defines the two VLLW categories differently: low volume VLLW
+has a limit "for carbon-14 and hydrogen-3 (tritium) taken together", while high
+volume VLLW reads "Radioactive waste with maximum concentrations of four
+megabecquerels per tonne (MBq/te) of total activity which can be disposed of to
+specified landfill sites. For waste containing hydrogen-3 (tritium), the
+concentration limit for tritium is 40MBq/te." An earlier version of this script
+carried the low volume wording into the high volume category, which let
+carbon-14 through at ten times the limit.
 
 The thresholds are prose, not a table, so there is nothing to download and
 parse: this script holds them, converts them to Bq/g, and writes the JSON. The
@@ -26,15 +36,15 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parents[1] / "crates" / "radiological-material-clearance-finder" / "data" / "limits"
 
 URL = (
-    "https://www.gov.uk/government/publications/"
-    "policy-for-the-long-term-management-of-solid-low-level-radioactive-waste-in-the-united-kingdom"
+    "https://assets.publishing.service.gov.uk/media/5a7cd9b7ed915d7c849ad9ec/"
+    "Low_level_waste_policy.pdf"
 )
 SOURCE = (
     "Policy for the Long Term Management of Solid Low Level Radioactive Waste in the "
     "United Kingdom (Defra, DTI and the Devolved Administrations, 2007)"
 )
 #: When the thresholds were last read against the policy.
-RETRIEVED = "2026-12-07"
+RETRIEVED = "2026-12-11"
 
 #: One GBq per tonne is 1e9 Bq per 1e6 g, and one MBq per tonne is 1 Bq/g.
 GBQ_PER_TONNE = 1e3
@@ -66,14 +76,17 @@ def main() -> None:
             "label": "UK high volume very low level waste, upper bound on total activity",
             **common,
             "gross_limits": {
-                "total_excluding_H3_C14": {"limit": 4 * MBQ_PER_TONNE, "exclude": ["H3", "C14"]},
-                "H3_C14": {"limit": 40 * MBQ_PER_TONNE, "nuclides": ["H3", "C14"]},
+                "total_excluding_H3": {"limit": 4 * MBQ_PER_TONNE, "exclude": ["H3"]},
+                "H3": {"limit": 40 * MBQ_PER_TONNE, "nuclides": ["H3"]},
             },
             "notes": (
-                "High volume VLLW is waste not exceeding 4 MBq/te total activity, with "
-                "tritium and carbon-14 allowed 40 MBq/te between them. The low volume "
-                "category is defined per 0.1 m3 and per item, a property of a "
-                "consignment rather than of the material, and is not a set here."
+                "High volume VLLW is waste not exceeding 4 MBq/te total activity, and "
+                "for waste containing tritium the limit for tritium is 40 MBq/te. "
+                "Carbon-14 has no allowance of its own in this category and counts "
+                "towards the 4 MBq/te; the allowance for carbon-14 and tritium taken "
+                "together belongs to the low volume category. That category is "
+                "defined per 0.1 m3 and per item, a property of a consignment rather "
+                "than of the material, and is not a set here."
             ),
         },
     ]

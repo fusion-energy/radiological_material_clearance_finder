@@ -219,8 +219,8 @@
     "Rh100": 10.0,
     "Rh101": 1.0,
     "Rh101_m1": 100.0,
-    "Rh102": 0.1,
-    "Rh102_m1": 1.0,
+    "Rh102_m1": 0.1,
+    "Rh102": 1.0,
     "Rh103_m1": 10000.0,
     "Rh105": 100.0,
     "Rh106_m1": 10.0,
@@ -1503,8 +1503,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 3",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Freigrenze, uneingeschraenkte Freigabe von festen u. fluessigen Stoffen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Freigrenze, uneingeschraenkte Freigabe von festen u. fluessigen Stoffen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_rubble",
@@ -2521,8 +2521,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 6",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Bauschutt von mehr als 1000 Mg/a in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Bauschutt von mehr als 1000 Mg/a in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_soil",
@@ -3373,8 +3373,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 7",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Bodenflaechen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Bodenflaechen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_landfill_100",
@@ -4269,8 +4269,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 8",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: festen Stoffen bis zu 100 Mg/a zur Beseitigung auf Deponien in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: festen Stoffen bis zu 100 Mg/a zur Beseitigung auf Deponien in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_incineration_100",
@@ -4329,7 +4329,7 @@
     "Ru103": 50.0,
     "Ru106": 100.0,
     "Rh101": 100.0,
-    "Rh102_m1": 40.0,
+    "Rh102": 40.0,
     "Pd103": 1000.0,
     "Ag105": 40.0,
     "Ag108_m1": 10.0,
@@ -5185,8 +5185,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 9",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Stoffen bis zu 100 Mg/a zur Beseitigung in Verbrennungsanlagen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Stoffen bis zu 100 Mg/a zur Beseitigung in Verbrennungsanlagen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_landfill_1000",
@@ -6081,8 +6081,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 10",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: festen Stoffen bis zu 1000 Mg/a zur Beseitigung auf Deponien in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: festen Stoffen bis zu 1000 Mg/a zur Beseitigung auf Deponien in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_incineration_1000",
@@ -6141,7 +6141,7 @@
     "Ru103": 10.0,
     "Ru106": 20.0,
     "Rh101": 20.0,
-    "Rh102_m1": 9.0,
+    "Rh102": 9.0,
     "Pd103": 1000.0,
     "Ag105": 4.0,
     "Ag108_m1": 1.0,
@@ -6997,8 +6997,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 11",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Stoffen bis zu 1000 Mg/a zur Beseitigung in Verbrennungsanlagen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Stoffen bis zu 1000 Mg/a zur Beseitigung in Verbrennungsanlagen in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_metal_recycling",
@@ -8021,8 +8021,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 14",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "German column heading: Metallschrott zum Recycling in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface."
+   "retrieved": "2026-12-11",
+   "notes": "German column heading: Metallschrott zum Recycling in Bq/g. Mg/a is Megagramm im Kalenderjahr, tonnes per calendar year, and refers to the annual mass of cleared material the receiving facility accepts, not to the mass of any one item. A lower annual throughput permits a higher specific activity, because the collective dose it can produce is smaller. Anlage 4 Tabelle 1 also tabulates a high activity source threshold in TBq (Spalte 4) and three surface contamination columns in Bq/cm2 (Spalte 5, and Spalten 12 and 13 for building surfaces), which this package does not model because it works from a bulk inventory rather than a surface. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   },
   {
    "name": "StrlSchV_exemption_activity",
@@ -8238,8 +8238,8 @@
     "Rh100": 1000000.0,
     "Rh101": 10000000.0,
     "Rh101_m1": 10000000.0,
-    "Rh102": 1000000.0,
     "Rh102_m1": 1000000.0,
+    "Rh102": 1000000.0,
     "Rh103_m1": 100000000.0,
     "Rh105": 10000000.0,
     "Rh106_m1": 100000.0,
@@ -9518,8 +9518,8 @@
    "threshold": 1.0,
    "source": "Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 2",
    "url": "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html",
-   "retrieved": "2026-09-18",
-   "notes": "A limit on total activity rather than concentration, so the material needs an absolute mass or volume for this to be evaluated. The regulation applies the exemption when either this or the Spalte 3 concentration limit is met."
+   "retrieved": "2026-12-11",
+   "notes": "A limit on total activity rather than concentration, so the material needs an absolute mass or volume for this to be evaluated. The regulation applies the exemption when either this or the Spalte 3 concentration limit is met. Tabelle 1 prints each nuclide's half-life, and where that identifies a different state from the one the name now denotes the limit is keyed to the state the half-life identifies: Rh102 as printed is Rh102_m1, Rh102_m1 as printed is Rh102."
   }
  ]
 }

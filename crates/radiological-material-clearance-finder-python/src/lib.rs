@@ -1537,11 +1537,10 @@ impl PyUkWasteCategory {
     fn beta_gamma(&self) -> f64 {
         self.inner.beta_gamma
     }
-    /// Tritium plus carbon-14 activity in Bq/g, which share their own VLLW
-    /// allowance.
+    /// Tritium activity in Bq/g, which has its own high volume VLLW limit.
     #[getter]
-    fn tritium_and_c14(&self) -> f64 {
-        self.inner.tritium_and_c14
+    fn tritium(&self) -> f64 {
+        self.inner.tritium
     }
     /// Total activity in Bq/g.
     #[getter]
@@ -1756,8 +1755,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         rmcf::classify::UK_HIGH_VOLUME_VLLW_BQ_PER_G,
     )?;
     m.add(
-        "UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G",
-        rmcf::classify::UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G,
+        "UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G",
+        rmcf::classify::UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G,
     )?;
     m.add_class::<PyUkWasteCategory>()?;
     m.add_function(wrap_pyfunction!(nrc_waste_class, m)?)?;

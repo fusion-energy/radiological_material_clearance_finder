@@ -136,25 +136,34 @@ def test_neither_table_uses_rule_a6():
     assert nrc_waste_class(steel({"Fe55": 1e6})) == "Class A"
 
 
-def test_carbon_14_shares_the_tritium_vllw_allowance():
-    """The 2007 policy pairs them, so C-14 gets the 40 MBq/te allowance too.
+def test_the_high_volume_vllw_allowance_is_for_tritium_alone():
+    """The 40 MBq/te is tritium's. Carbon-14 counts towards the 4 MBq/te.
 
-    Counting it in the general 4 MBq/te term instead classifies a material a
-    whole category too high.
+    The 2007 policy, paragraph 5: "Radioactive waste with maximum concentrations
+    of four megabecquerels per tonne (MBq/te) of total activity ... For waste
+    containing hydrogen-3 (tritium), the concentration limit for tritium is
+    40MBq/te." The limit for "carbon-14 and hydrogen-3 (tritium) taken together"
+    is in the definition of low volume VLLW, a different category. Carrying it
+    over let carbon-14 through at ten times the limit.
     """
-    # 30 Bq/g of C-14 alone: within the shared 40 Bq/g allowance.
-    assert uk_waste_category(steel({"C14": 30.0})).category == "VLLW"
-    # Anything without that allowance is LLW at the same activity.
+    # 30 Bq/g of tritium alone is within its 40 Bq/g limit.
+    assert uk_waste_category(steel({"H3": 30.0})).category == "VLLW"
+    # 30 Bq/g of carbon-14 is over the 4 Bq/g total, like any other nuclide.
+    assert uk_waste_category(steel({"C14": 30.0})).category == "LLW"
     assert uk_waste_category(steel({"Cs137": 30.0})).category == "LLW"
-    # Tritium and C-14 share one allowance, so 25 each exceeds it together.
-    assert uk_waste_category(steel({"H3": 25.0, "C14": 25.0})).category == "LLW"
-    assert uk_waste_category(steel({"H3": 15.0, "C14": 15.0})).category == "VLLW"
+    assert uk_waste_category(steel({"C14": 3.0})).category == "VLLW"
+    # Carbon-14 does not draw on the tritium limit, nor tritium on the total.
+    assert uk_waste_category(steel({"H3": 39.0, "C14": 3.0})).category == "VLLW"
+    assert uk_waste_category(steel({"H3": 39.0, "C14": 5.0})).category == "LLW"
+    assert uk_waste_category(steel({"H3": 41.0})).category == "LLW"
 
 
-def test_the_shared_allowance_is_reported():
+def test_the_tritium_activity_is_reported():
     result = uk_waste_category(steel({"H3": 10.0, "C14": 20.0}))
-    assert result.tritium_and_c14 == pytest.approx(30.0)
-    assert "carbon-14" in result.reason
+    assert result.tritium == pytest.approx(10.0)
+    assert result.category == "LLW"
+    assert "excluding tritium" in result.reason
+    assert "carbon-14" not in result.reason
 
 
 # ----------------------------------------------------------------------
@@ -168,7 +177,7 @@ from radiological_material_clearance_finder import (  # noqa: E402
     get_limit_set,
 )
 from radiological_material_clearance_finder.classify import (  # noqa: E402
-    UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G,
+    UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G,
 )
 
 
@@ -180,10 +189,11 @@ def test_the_waste_sets_hold_the_classification_thresholds():
     assert llw["beta_gamma"]["limit"] == UK_LLW_BETA_GAMMA_BQ_PER_G
     assert llw["beta_gamma"]["emission"] == "beta_gamma"
     vllw = get_limit_set("UK_VLLW").gross_limits
-    assert vllw["total_excluding_H3_C14"]["limit"] == UK_HIGH_VOLUME_VLLW_BQ_PER_G
-    assert set(vllw["total_excluding_H3_C14"]["exclude"]) == {"H3", "C14"}
-    assert vllw["H3_C14"]["limit"] == UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G
-    assert set(vllw["H3_C14"]["nuclides"]) == {"H3", "C14"}
+    assert set(vllw) == {"total_excluding_H3", "H3"}
+    assert vllw["total_excluding_H3"]["limit"] == UK_HIGH_VOLUME_VLLW_BQ_PER_G == 4.0
+    assert vllw["total_excluding_H3"]["exclude"] == ("H3",)
+    assert vllw["H3"]["limit"] == UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G == 40.0
+    assert vllw["H3"]["nuclides"] == ("H3",)
 
 
 def test_uk_llw_index_is_the_larger_of_the_alpha_and_beta_gamma_ratios():
@@ -218,6 +228,10 @@ def test_uk_llw_by_nuclide_describes_the_governing_limit():
         {"Cs137": 5.0},
         {"H3": 30.0},
         {"H3": 25.0, "C14": 25.0},
+        {"C14": 30.0},
+        {"C14": 3.0},
+        {"H3": 39.0, "C14": 3.0},
+        {"H3": 41.0},
         {"H3": 15.0, "C14": 15.0, "Co60": 3.9},
         {"Cs137": 1.1e4},
         {"Cs137": 1.3e4},

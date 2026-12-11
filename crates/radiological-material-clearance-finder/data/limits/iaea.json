@@ -4,7 +4,7 @@
  "sets": [
   {
    "name": "IAEA_GSR3_clearance",
-   "label": "IAEA clearance of solid material, artificial radionuclides",
+   "label": "IAEA clearance of solid material",
    "jurisdiction": "IAEA",
    "units": "Bq/g",
    "limits": {
@@ -90,7 +90,7 @@
     "Sb122": 10.0,
     "Nb97": 10.0,
     "Sb124": 1.0,
-    "Nb98": 10.0,
+    "Nb98_m1": 10.0,
     "Sb125": 0.1,
     "Mo90": 10.0,
     "Te123_m1": 1.0,
@@ -264,7 +264,37 @@
     "Fm254": 10000.0,
     "Pu239": 0.1,
     "Fm255": 100.0,
-    "Pu240": 0.1
+    "Pu240": 0.1,
+    "K40": 10.0,
+    "At218": 1.0,
+    "Bi210": 1.0,
+    "Bi214": 1.0,
+    "Pa234": 1.0,
+    "Pa234_m1": 1.0,
+    "Pb210": 1.0,
+    "Pb214": 1.0,
+    "Po210": 1.0,
+    "Po214": 1.0,
+    "Po218": 1.0,
+    "Ra226": 1.0,
+    "Rn218": 1.0,
+    "Rn222": 1.0,
+    "Th230": 1.0,
+    "Th234": 1.0,
+    "Tl210": 1.0,
+    "U234": 1.0,
+    "U238": 1.0,
+    "Ac228": 1.0,
+    "Bi212": 1.0,
+    "Pb212": 1.0,
+    "Po212": 1.0,
+    "Po216": 1.0,
+    "Ra224": 1.0,
+    "Ra228": 1.0,
+    "Rn220": 1.0,
+    "Th228": 1.0,
+    "Th232": 1.0,
+    "Tl208": 1.0
    },
    "secular_equilibrium": {
     "Fe52": [
@@ -388,10 +418,10 @@
     ]
    },
    "threshold": 1.0,
-   "source": "IAEA GSR Part 3 (2014), Schedule I, Table I.2",
+   "source": "IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3",
    "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1578_web-57265295.pdf",
-   "retrieved": "2026-09-10",
-   "notes": "Levels for exemption of bulk amounts of solid material without further consideration, and for clearance of solid material without further consideration. Extracted from the IAEA PDF, which is the only form published. IAEA RS-G-1.7 carried an earlier form of these values and has been superseded by GSG-17 and GSG-18. Verified identical to EU_BSS_clearance for all 257 nuclides in common, which is the expected result since the EU directive adopts these values."
+   "retrieved": "2026-12-11",
+   "notes": "Levels for exemption of bulk amounts of solid material without further consideration, and for clearance of solid material without further consideration. Extracted from the IAEA PDF, which is the only form published. IAEA RS-G-1.7 carried an earlier form of these values and has been superseded by GSG-17 and GSG-18. Verified identical to EU_BSS_clearance for all 257 nuclides in common, which is the expected result since the EU directive adopts these values. Table I.3 gives radionuclides of natural origin 10 Bq/g for K-40 and 1 Bq/g for each radionuclide in the uranium or the thorium decay chain, which is expanded across the members of the U-238 and Th-232 series, walked from the IAEA decay mode table, with Pa-234m as the only isomer. A Table I.2 row wins where a nuclide has both. The row printed as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up."
   }
  ]
 }

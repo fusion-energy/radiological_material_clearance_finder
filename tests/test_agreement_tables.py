@@ -32,13 +32,34 @@ DATA = Path(__file__).parent / "data"
 OPENMC_TABLES = json.loads((DATA / "openmc_waste_tables.json").read_text())["sets"]
 PR3898_TABLES = json.loads((DATA / "pr3898_strlschv_tables.json").read_text())["sets"]
 
+#: Where this package keys a row to a different state from the transcription
+#: it is compared with, and the source says which is right.
+#:
+#: Fetter's Table 2 prints "Eu-150m" with a half-life of 36 y, "Hf-178m" with
+#: 31 y and "Ir-192m" with 241 y, and covers only half-lives above 5 y. OpenMC
+#: keys them to the first isomer, which is 12.8 h, 4 s and 87 s. The fixture is
+#: a frozen copy of OpenMC and keeps OpenMC's keys; the values must still agree.
+FETTER_STATES = {"Eu150_m1": "Eu150", "Hf178_m1": "Hf178_m2", "Ir192_m1": "Ir192_m2"}
+#: StrlSchV Anlage 4 Tabelle 1 prints "Rh-102" with a half-life of 2.9 a and
+#: "Rh-102m" with 207 d, the reverse of what those names denote in current
+#: evaluations, so each row is keyed to the state its half-life identifies.
+STRLSCHV_STATES = {"Rh102": "Rh102_m1", "Rh102_m1": "Rh102"}
+
 
 @pytest.mark.parametrize("name", sorted(OPENMC_TABLES))
 def test_us_tables_match_openmc(name):
-    """Extracted from OpenMC's own source, so every field must match exactly."""
+    """Extracted from OpenMC's own source, so every value must match exactly.
+
+    Three Fetter keys are re-keyed, see `FETTER_STATES`. The names differ and
+    the numbers do not.
+    """
     expected = OPENMC_TABLES[name]
     limit_set = get_limit_set(name)
-    assert limit_set.limits == pytest.approx(expected["limits"])
+    states = FETTER_STATES if name == "Fetter" else {}
+    if states:
+        assert set(states) <= set(expected["limits"]), "the fixture no longer has OpenMC's keys"
+    expected_limits = {states.get(k, k): v for k, v in expected["limits"].items()}
+    assert limit_set.limits == pytest.approx(expected_limits)
     assert limit_set.metal_overrides == pytest.approx(expected["metal_overrides"])
     assert limit_set.limits_per_gram == pytest.approx(expected["limits_per_gram"])
 
@@ -69,6 +90,8 @@ def test_german_tables_agree_with_the_pr_transcription(name):
     for key, value in theirs.items():
         if key in misplaced_by_the_pr and "landfill" in name:
             continue
+        # The PR keys the two Rh-102 rows by name; see STRLSCHV_STATES.
+        key = STRLSCHV_STATES.get(key, key)
         assert key in ours, f"{name}: {key} is in the PR but missing from our table"
         if key == "Th232":
             # One of our two values must be theirs, rather than neither.
@@ -82,10 +105,10 @@ def test_german_tables_agree_with_the_pr_transcription(name):
 
 def test_our_german_tables_are_a_superset_of_the_pr():
     """Parsing the official source picks up rows the transcription missed."""
-    theirs = PR3898_TABLES["StrlSchV_unrestricted"]
+    theirs = {STRLSCHV_STATES.get(k, k) for k in PR3898_TABLES["StrlSchV_unrestricted"]}
     ours = get_limit_set("StrlSchV_unrestricted").limits
     assert len(ours) > len(theirs)
-    assert set(theirs) - set(ours) == set()
+    assert theirs - set(ours) == set()
 
 
 def test_the_frozen_fixtures_are_not_empty():

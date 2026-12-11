@@ -1,6 +1,6 @@
 {
  "_generated_by": "tools/build_uk_waste.py",
- "_url": "https://www.gov.uk/government/publications/policy-for-the-long-term-management-of-solid-low-level-radioactive-waste-in-the-united-kingdom",
+ "_url": "https://assets.publishing.service.gov.uk/media/5a7cd9b7ed915d7c849ad9ec/Low_level_waste_policy.pdf",
  "sets": [
   {
    "name": "UK_LLW",
@@ -9,8 +9,8 @@
    "units": "Bq/g",
    "threshold": 1.0,
    "source": "Policy for the Long Term Management of Solid Low Level Radioactive Waste in the United Kingdom (Defra, DTI and the Devolved Administrations, 2007)",
-   "url": "https://www.gov.uk/government/publications/policy-for-the-long-term-management-of-solid-low-level-radioactive-waste-in-the-united-kingdom",
-   "retrieved": "2026-12-07",
+   "url": "https://assets.publishing.service.gov.uk/media/5a7cd9b7ed915d7c849ad9ec/Low_level_waste_policy.pdf",
+   "retrieved": "2026-12-11",
    "gross_limits": {
     "alpha": {
      "limit": 4000.0,
@@ -30,25 +30,23 @@
    "units": "Bq/g",
    "threshold": 1.0,
    "source": "Policy for the Long Term Management of Solid Low Level Radioactive Waste in the United Kingdom (Defra, DTI and the Devolved Administrations, 2007)",
-   "url": "https://www.gov.uk/government/publications/policy-for-the-long-term-management-of-solid-low-level-radioactive-waste-in-the-united-kingdom",
-   "retrieved": "2026-12-07",
+   "url": "https://assets.publishing.service.gov.uk/media/5a7cd9b7ed915d7c849ad9ec/Low_level_waste_policy.pdf",
+   "retrieved": "2026-12-11",
    "gross_limits": {
-    "total_excluding_H3_C14": {
+    "total_excluding_H3": {
      "limit": 4.0,
      "exclude": [
-      "H3",
-      "C14"
+      "H3"
      ]
     },
-    "H3_C14": {
+    "H3": {
      "limit": 40.0,
      "nuclides": [
-      "H3",
-      "C14"
+      "H3"
      ]
     }
    },
-   "notes": "High volume VLLW is waste not exceeding 4 MBq/te total activity, with tritium and carbon-14 allowed 40 MBq/te between them. The low volume category is defined per 0.1 m3 and per item, a property of a consignment rather than of the material, and is not a set here."
+   "notes": "High volume VLLW is waste not exceeding 4 MBq/te total activity, and for waste containing tritium the limit for tritium is 40 MBq/te. Carbon-14 has no allowance of its own in this category and counts towards the 4 MBq/te; the allowance for carbon-14 and tritium taken together belongs to the low volume category. That category is defined per 0.1 m3 and per item, a property of a consignment rather than of the material, and is not a set here."
   }
  ]
 }

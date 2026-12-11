@@ -76,3 +76,17 @@ def test_accessors():
     assert nuc.metastable_state("Ag108_m1") == 1
     assert nuc.atomic_number("Co60") == 27
     assert nuc.is_valid("Co60") and not nuc.is_valid("Fe")
+
+
+@pytest.mark.parametrize("bad", ["Co60m0", "Co60_m0", "Hf178n1", "Hf-178n2", "Ag108m10"])
+def test_metastable_markers_that_mean_nothing_are_rejected(bad):
+    """"m0" is not the ground state, and "n" takes no number.
+
+    Reading either would turn a mislabelled isomer into some other nuclide.
+    """
+    with pytest.raises(nuc.NuclideNameError):
+        nuc.normalise(bad)
+
+
+def test_a_third_metastable_state_is_a_valid_spelling():
+    assert nuc.normalise("Hf178m3") == "Hf178_m3"

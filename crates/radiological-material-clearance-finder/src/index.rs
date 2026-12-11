@@ -16,6 +16,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use crate::decay::DecayData;
 use crate::error::{Error, Result};
 use crate::fmt::g;
 use crate::limits::{get_limit_set, limit_sets, DynamicRule, LimitSet};
@@ -26,6 +27,12 @@ use crate::material::{ActivityUnit, Material};
 /// generous; it exists to tolerate a decayed or freshly separated inventory,
 /// not to admit a trace.
 pub const EQUILIBRIUM_TOLERANCE: f64 = 0.1;
+
+/// One year in seconds. A chain member longer lived than this is one whose
+/// ingrowth sets the pace of the whole chain: until U-234, Th-230, Ra-226 and
+/// Pb-210 have grown in, U-238 is not in equilibrium with its chain, whatever
+/// the short lived members between them are doing.
+const CHAIN_GATE_HALF_LIFE: f64 = 365.25 * 86400.0;
 
 /// Five years in seconds, the NRC's short-lived and long-lived boundary.
 const FIVE_YEARS: f64 = 5.0 * 365.25 * 86400.0;
@@ -69,7 +76,9 @@ pub struct ClearanceResult {
     /// The sum of activity-to-limit ratios. For a set of gross limits, the
     /// largest of their ratios, since each must be met on its own.
     pub index: f64,
-    /// The value the index must stay below, normally 1.
+    /// The value the index is compared with, normally 1. A sum of fractions
+    /// must stay below it; a gross limit is met up to and including it. See
+    /// [`ClearanceResult::clearable`].
     pub threshold: f64,
     /// Activity units the comparison was made in.
     pub units: ActivityUnit,
@@ -116,8 +125,21 @@ fn lookup(pairs: &[(String, f64)], name: &str) -> Option<f64> {
 
 impl ClearanceResult {
     /// Whether the material meets this set's limits.
+    ///
+    /// A sum of fractions has to stay strictly below the threshold. A gross
+    /// limit is worded the other way round: UK LLW is waste "not exceeding"
+    /// 4 GBq/te alpha, so activity exactly at the limit meets it, and a set of
+    /// gross limits passes with an index equal to the threshold. That keeps
+    /// `UK_LLW` and `UK_VLLW` in step with
+    /// [`uk_waste_category`](crate::classify::uk_waste_category) on the
+    /// boundary itself.
     pub fn clearable(&self) -> bool {
-        self.out_of_scope || self.index < self.threshold
+        self.out_of_scope
+            || if self.gross.is_empty() {
+                self.index < self.threshold
+            } else {
+                self.index <= self.threshold
+            }
     }
 
     /// Total activity with no limit, in this result's units.
@@ -141,8 +163,12 @@ impl ClearanceResult {
     /// The activity actually charged against the limit for one nuclide.
     ///
     /// The same as its total activity, except where a parent accounted for part
-    /// of it, in which case the remainder is what the ratio was computed from.
+    /// of it, in which case the remainder is what the ratio was computed from,
+    /// and where a parent accounted for all of it, in which case nothing was.
     pub fn assessed_activity(&self, nuclide: &str) -> f64 {
+        if self.excluded.iter().any(|(n, _)| n == nuclide) {
+            return 0.0;
+        }
         lookup(&self.activities, nuclide).unwrap_or(0.0)
             - lookup(&self.credited, nuclide).unwrap_or(0.0)
     }
@@ -306,11 +332,16 @@ fn out_of_scope(material: &Material, set: &LimitSet) -> Result<bool> {
     };
     let mut any = false;
     for name in material.nuclides() {
-        if let Some(t) = material.decay_data().half_life_canonical(name)? {
-            any = true;
-            if t > scope {
-                return Ok(false);
-            }
+        match material.decay_data().half_life_canonical(name) {
+            Ok(Some(t)) if t > scope => return Ok(false),
+            Ok(Some(_)) => any = true,
+            Ok(None) => {}
+            // A nuclide the decay data does not know cannot be shown to be
+            // short lived, so the material stays in scope. Raising here
+            // instead would make the error depend on whether a long lived
+            // nuclide happened to sort before it.
+            Err(Error::UnknownNuclide { .. }) => return Ok(false),
+            Err(e) => return Err(e),
         }
     }
     // With no radionuclides at all there is nothing for the rule to be true
@@ -320,11 +351,178 @@ fn out_of_scope(material: &Material, set: &LimitSet) -> Result<bool> {
     Ok(any)
 }
 
+/// What one parent's limit accounts for, before asking whether the parent is
+/// itself accounted for by another.
+struct Grant<'a> {
+    /// The limit the parent takes when it does account for these daughters, if
+    /// that differs from its plain row.
+    limit: Option<f64>,
+    /// The tabulated daughters actually present.
+    daughters: Vec<&'a str>,
+}
+
+/// Decide which daughter list and limit a present parent would apply.
+///
+/// `None` when the parent accounts for nothing: it has no limit of its own, no
+/// tabulated daughter is present, or its lenient variant has not been earned.
+fn grant_of<'a>(
+    set: &'a LimitSet,
+    activities: &BTreeMap<String, f64>,
+    limits: &EffectiveLimits,
+    default_applies: bool,
+    data: &DecayData,
+    parent: &str,
+) -> Option<Grant<'a>> {
+    let present = |name: &str| activities.get(name).is_some_and(|&v| v > 0.0);
+
+    // A parent can carry two published values with two daughter lists: a
+    // "+" value covering a few short lived progeny, and a much stricter
+    // whole chain "sec" value covering the lot. Applying the "+" value while
+    // excluding the "sec" list charges the parent against a limit that
+    // accounts for only part of what was removed, which is how natural
+    // uranium came to clear at fifty times the set's own limit. Pick the
+    // value whose own list matches what is actually there.
+    let plus: &[String] = set
+        .secular_equilibrium()
+        .get(parent)
+        .map_or(&[], Vec::as_slice);
+    let chain: &[String] = set
+        .secular_equilibrium_sec()
+        .get(parent)
+        .map_or(&[], Vec::as_slice);
+    let chain_limit = set.limits().get(&format!("{parent}_sec")).copied();
+    let table_limit = limits.get(parent);
+    let (daughters, mut limit) = match chain_limit {
+        Some(value)
+            if whole_chain_applies(
+                set,
+                activities,
+                limits,
+                default_applies,
+                data,
+                parent,
+                plus,
+                chain,
+            ) =>
+        {
+            (chain, Some(value))
+        }
+        _ => (plus, None),
+    };
+
+    // An explicitly unlimited parent is NOT a parent that can account for
+    // anything. The source placing no limit on it says nothing about its
+    // daughters, and crediting them against a limit that does not exist
+    // deletes their activity outright. That holds whether or not the set has a
+    // catch-all, because the catch-all is never applied to an unlimited
+    // nuclide.
+    let parent_limited = !set.unlimited().iter().any(|n| n == parent)
+        && (limit.is_some()
+            || table_limit.is_some()
+            || set.limits_secular_equilibrium().contains_key(parent)
+            || default_applies);
+    if !parent_limited {
+        return None;
+    }
+
+    let found: Vec<&str> = daughters
+        .iter()
+        .map(String::as_str)
+        .filter(|d| present(d) && *d != parent)
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    if limit.is_none() {
+        if let Some(&variant) = set.limits_secular_equilibrium().get(parent) {
+            // A variant stricter than the plain row can be applied as soon
+            // as any tabulated daughter appears, since that is the
+            // conservative direction. A more LENIENT variant is different:
+            // IRR 2017 gives U-240 as 0.01 Bq/g plain and 100 marked, so
+            // switching on the mere presence of a daughter buys a ten
+            // thousand fold relief for a trace twelve orders of magnitude
+            // below equilibrium. The lenient value is only earned when the
+            // daughters really are in secular equilibrium, and otherwise the
+            // parent is held to its own row with nothing excluded.
+            //
+            // The test is on the daughters present, not on every tabulated
+            // one. A tabulated daughter can sit on a minor branch: Np-240 is
+            // fed by 0.1 percent of Np-240m decays, so it never reaches a
+            // tenth of U-240's activity however old the material is, and
+            // demanding it would make the published value unreachable.
+            if table_limit.map_or(true, |p| variant <= p)
+                || in_equilibrium(activities, parent, &found)
+            {
+                limit = Some(variant);
+            } else {
+                return None;
+            }
+        }
+    }
+    Some(Grant {
+        limit,
+        daughters: found,
+    })
+}
+
+/// Whether a parent takes its whole chain "sec" value rather than its "+" one.
+///
+/// The "sec" value is for a parent in secular equilibrium with its entire
+/// chain, so it is applied when the long lived members beyond the "+" list are
+/// there at something like the parent's activity. A trace of U-234 does not
+/// make U-238 a hundred times more restricted, and chemically separated
+/// uranium, which carries its U-234 but no Th-230 or Ra-226, is assessed on the
+/// "U-238+" and U-234 rows the table publishes for exactly that.
+///
+/// Only the long lived members are asked for. The short lived ones follow them
+/// within days, are rarely reported, and some sit on minor branches (Fr-223
+/// takes 1.4 percent of the U-235 chain) so can never reach the tolerance.
+///
+/// Falling back to the "+" value leaves the members beyond it to be assessed
+/// on their own. Where one of them is present and the set has no row or
+/// catch-all for it, that would drop its activity from the index, so the
+/// stricter "sec" value is kept instead.
+#[allow(clippy::too_many_arguments)]
+fn whole_chain_applies(
+    set: &LimitSet,
+    activities: &BTreeMap<String, f64>,
+    limits: &EffectiveLimits,
+    default_applies: bool,
+    data: &DecayData,
+    parent: &str,
+    plus: &[String],
+    chain: &[String],
+) -> bool {
+    let present = |name: &str| activities.get(name).is_some_and(|&v| v > 0.0);
+    let beyond: Vec<&str> = chain
+        .iter()
+        .map(String::as_str)
+        .filter(|d| *d != parent && !plus.iter().any(|p| p == d))
+        .collect();
+    if !beyond.iter().any(|d| present(d)) {
+        return false;
+    }
+    let gates: Vec<&str> = beyond
+        .iter()
+        .copied()
+        .filter(|d| matches!(data.half_life_canonical(d), Ok(Some(t)) if t > CHAIN_GATE_HALF_LIFE))
+        .collect();
+    // With no long lived member to judge by, the chain beyond the "+" list is
+    // all short lived, so its presence is equilibrium.
+    if gates.is_empty() || in_equilibrium(activities, parent, &gates) {
+        return true;
+    }
+    let assessable = |d: &str| {
+        limits.get(d).is_some() || default_applies || set.unlimited().iter().any(|n| n == d)
+    };
+    !beyond.iter().all(|d| !present(d) || assessable(d))
+}
+
 /// Work out what a parent's limit already accounts for.
 ///
 /// The regulations mark a parent whose tabulated value "already takes into
-/// account the daughter radionuclides present". That claim rests on two things
-/// being true, and this checks both rather than assuming them.
+/// account the daughter radionuclides present". That claim rests on three
+/// things being true, and this checks them rather than assuming them.
 ///
 /// The parent must actually be limited by this set. A parent with no row here
 /// contributes nothing to the index, so crediting its daughters against it
@@ -338,107 +536,95 @@ fn out_of_scope(material: &Material, set: &LimitSet) -> Result<bool> {
 /// sum. Without this a trace of Sr-90 would delete an arbitrarily large Y-90
 /// activity from the index.
 ///
+/// And the parent must itself be in the sum. A nuclide that another parent
+/// accounts for in full is charged against nothing, so it cannot account for
+/// daughters of its own: only what the surviving parent's row lists is covered.
+/// Which parents survive is settled before anything is excluded, so the answer
+/// does not depend on the order the names happen to sort in.
+///
 /// Fills `limits.overrides` and returns `(excluded, credited)`.
 fn resolve_equilibrium(
     set: &LimitSet,
     activities: &BTreeMap<String, f64>,
     limits: &mut EffectiveLimits,
     default_applies: bool,
+    data: &DecayData,
 ) -> (Vec<(String, String)>, HashMap<String, f64>) {
-    let present = |name: &str| activities.get(name).is_some_and(|&v| v > 0.0);
-    let mut excluded: Vec<(String, String)> = Vec::new();
-    let mut credited: HashMap<String, f64> = HashMap::new();
+    let activity = |name: &str| activities.get(name).copied().unwrap_or(0.0);
 
     let parents: BTreeSet<&String> = set
         .secular_equilibrium()
         .keys()
         .chain(set.secular_equilibrium_sec().keys())
         .collect();
-    for parent in parents {
-        let parent = parent.as_str();
-        if !present(parent) {
-            continue;
-        }
-        // A nuclide already accounted for by someone else cannot also account
-        // for others. Without this a mutually referencing pair excludes both of
-        // them and the whole activity disappears.
-        if excluded.iter().any(|(n, _)| n == parent) {
-            continue;
-        }
+    let grants: BTreeMap<&str, Grant> = parents
+        .into_iter()
+        .filter(|parent| activity(parent) > 0.0)
+        .filter_map(|parent| {
+            grant_of(set, activities, limits, default_applies, data, parent)
+                .map(|grant| (parent.as_str(), grant))
+        })
+        .collect();
 
-        // A parent can carry two published values with two daughter lists: a
-        // "+" value covering a few short lived progeny, and a much stricter
-        // whole chain "sec" value covering the lot. Applying the "+" value while
-        // excluding the "sec" list charges the parent against a limit that
-        // accounts for only part of what was removed, which is how natural
-        // uranium came to clear at fifty times the set's own limit. Pick the
-        // value whose own list matches what is actually there.
-        let plus: &[String] = set
-            .secular_equilibrium()
-            .get(parent)
-            .map_or(&[], Vec::as_slice);
-        let chain: &[String] = set
-            .secular_equilibrium_sec()
-            .get(parent)
-            .map_or(&[], Vec::as_slice);
-        let chain_limit = set.limits().get(&format!("{parent}_sec")).copied();
-        let beyond_plus = chain.iter().any(|d| present(d) && !plus.contains(d));
-        let daughters = match chain_limit {
-            Some(value) if beyond_plus => {
-                limits.overrides.insert(parent.to_string(), value);
-                chain
+    // A parent is out of the sum when another parent that is in the sum
+    // supports all of its activity. Settle the parents nothing can exclude
+    // first and work outwards from them. What is left undecided at the end is
+    // a ring of nuclides that each account for the next, and there the first
+    // by name is kept, so that a mutually referencing pair loses one member
+    // rather than both.
+    let covers = |parent: &str, grant: &Grant, daughter: &str| {
+        parent != daughter
+            && grant.daughters.contains(&daughter)
+            && activity(parent) >= activity(daughter)
+    };
+    let mut in_sum: BTreeMap<&str, Option<bool>> = grants.keys().map(|&p| (p, None)).collect();
+    loop {
+        let mut changed = false;
+        for &candidate in grants.keys() {
+            if in_sum[candidate].is_some() {
+                continue;
             }
-            _ => plus,
-        };
-
-        // An explicitly unlimited parent is NOT a parent that can account for
-        // anything. The source placing no limit on it says nothing about its
-        // daughters, and crediting them against a limit that does not exist
-        // deletes their activity outright.
-        let parent_limited = limits.get(parent).is_some()
-            || set.limits_secular_equilibrium().contains_key(parent)
-            || default_applies;
-        if !parent_limited {
-            limits.overrides.remove(parent);
-            continue;
+            let coverers: Vec<Option<bool>> = grants
+                .iter()
+                .filter(|(p, grant)| covers(p, grant, candidate))
+                .map(|(p, _)| in_sum[p])
+                .collect();
+            let decided = if coverers.contains(&Some(true)) {
+                Some(false)
+            } else if coverers.iter().all(|c| *c == Some(false)) {
+                Some(true)
+            } else {
+                None
+            };
+            if decided.is_some() {
+                in_sum.insert(candidate, decided);
+                changed = true;
+            }
         }
-
-        let found: Vec<&str> = daughters
-            .iter()
-            .map(String::as_str)
-            .filter(|d| present(d) && *d != parent)
-            .collect();
-        if found.is_empty() {
-            limits.overrides.remove(parent);
-            continue;
-        }
-        if !limits.overrides.contains_key(parent) {
-            if let Some(&variant) = set.limits_secular_equilibrium().get(parent) {
-                let plain = limits.get(parent);
-                // A variant stricter than the plain row can be applied as soon
-                // as any tabulated daughter appears, since that is the
-                // conservative direction. A more LENIENT variant is different:
-                // IRR 2017 gives U-240 as 0.01 Bq/g plain and 100 marked, so
-                // switching on the mere presence of a daughter buys a ten
-                // thousand fold relief for a trace twelve orders of magnitude
-                // below equilibrium. The lenient value is only earned when the
-                // daughters really are in secular equilibrium, and otherwise the
-                // parent is held to its own row with nothing excluded.
-                if plain.map_or(true, |p| variant <= p)
-                    || in_equilibrium(activities, parent, &found)
-                {
-                    limits.overrides.insert(parent.to_string(), variant);
-                } else {
-                    continue;
+        if !changed {
+            match in_sum.iter().find(|(_, v)| v.is_none()).map(|(&p, _)| p) {
+                Some(first) => {
+                    in_sum.insert(first, Some(true));
                 }
+                None => break,
             }
         }
+    }
 
-        let parent_activity = activities.get(parent).copied().unwrap_or(0.0);
-        for daughter in found {
-            let activity = activities[daughter];
-            let supported = activity.min(parent_activity);
-            if supported >= activity {
+    let mut excluded: Vec<(String, String)> = Vec::new();
+    let mut credited: HashMap<String, f64> = HashMap::new();
+    for (&parent, grant) in &grants {
+        if in_sum[parent] != Some(true) {
+            continue;
+        }
+        if let Some(limit) = grant.limit {
+            limits.overrides.insert(parent.to_string(), limit);
+        }
+        let parent_activity = activity(parent);
+        for &daughter in &grant.daughters {
+            let daughter_activity = activity(daughter);
+            let supported = daughter_activity.min(parent_activity);
+            if supported >= daughter_activity {
                 let reason = format!(
                     "in secular equilibrium with {parent}, whose limit already accounts for it"
                 );
@@ -456,6 +642,10 @@ fn resolve_equilibrium(
             }
         }
     }
+    // One parent accounting for a daughter in full settles it. A smaller
+    // credit from a second parent is then a credit against nothing, and
+    // reporting it would give the daughter an assessed activity it never had.
+    credited.retain(|name, _| !excluded.iter().any(|(n, _)| n == name));
     (excluded, credited)
 }
 
@@ -570,7 +760,13 @@ pub fn clearance_index(
     let mut limits = EffectiveLimits::new(material, limit_set, options.metal)?;
     let default_applies = options.apply_default_limit && limit_set.default_limit().is_some();
     let (excluded, credited) = if options.exclude_daughters {
-        resolve_equilibrium(limit_set, &activities, &mut limits, default_applies)
+        resolve_equilibrium(
+            limit_set,
+            &activities,
+            &mut limits,
+            default_applies,
+            material.decay_data(),
+        )
     } else {
         (Vec::new(), HashMap::new())
     };

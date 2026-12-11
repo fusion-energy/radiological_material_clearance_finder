@@ -114,7 +114,11 @@ fn match_pattern(name: &str) -> Option<(&str, u32, u8)> {
                 1
             }
         }
-        Some(d) if d.is_ascii_digit() && tail.len() == 1 => d as u8 - b'0',
+        // A numbered level is written with "m", and starts at one. "m0" is not
+        // a spelling of the ground state: read as one it would quietly turn a
+        // mislabelled isomer into a different nuclide. "n" already means the
+        // second state, so "n1" has no reading at all.
+        Some(d) if meta == 'm' && ('1'..='9').contains(&d) && tail.len() == 1 => d as u8 - b'0',
         Some(_) => return None,
     };
     Some((symbol, mass, level))
@@ -123,8 +127,10 @@ fn match_pattern(name: &str) -> Option<(&str, u32, u8)> {
 /// Split a nuclide name into element symbol, mass number and metastable level.
 ///
 /// Accepts any spelling such as `Co60`, `Co-60`, `Ag-108m` or `Ag108_m1`. The
-/// level is 0 for a ground state and 1 or 2 for a metastable state. The symbol
-/// is returned in its canonical capitalisation regardless of the input's.
+/// level is 0 for a ground state and 1 upwards for a metastable state, which
+/// is a matter of spelling only: whether that state exists is for the decay
+/// data to say. The symbol is returned in its canonical capitalisation
+/// regardless of the input's.
 ///
 /// A bare element such as `Fe` is an error, because a clearance limit applies
 /// to a nuclide and silently guessing a mass number would be wrong.
@@ -293,6 +299,12 @@ mod tests {
         for bad in ["", "Xx60", "H-500", "not a nuclide", "U50", "Fe", "Co6000"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+        // "m0" is not the ground state and "n" takes no number. Reading either
+        // would turn a mislabelled isomer into some other nuclide.
+        for bad in ["Co60m0", "Co60_m0", "Hf178n1", "Hf178_n2", "Ag108m10"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(normalise("Hf178m3").unwrap(), "Hf178_m3");
         assert!(parse("Fe")
             .unwrap_err()
             .to_string()

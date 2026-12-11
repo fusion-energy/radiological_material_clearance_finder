@@ -10,7 +10,7 @@
 //! ENDF, and the two disagree for some nuclides. A code with its own decay data,
 //! such as yani, can pass its tables straight to [`DecayData::new`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -25,6 +25,15 @@ pub const BECQUEREL_PER_CURIE: f64 = 3.7e10;
 const HALF_LIFE_JSON: &str = include_str!("../data/half_life.json");
 const ATOMIC_MASS_JSON: &str = include_str!("../data/atomic_mass.json");
 const ALPHA_FRACTION_JSON: &str = include_str!("../data/alpha_fraction.json");
+
+/// Metastable states with no tabulated half-life that really are stable for
+/// every purpose here. Ta-180m has never been seen to decay, with a half-life
+/// above 4.5e16 years, and occurs in nature, so the regulations list it.
+///
+/// The list is explicit because the general rule would be a guess. An isomer
+/// absent from the half-life table is far more often a misspelt or unevaluated
+/// state than a stable one, and calling it stable gives it no activity at all.
+const STABLE_ISOMERS: [&str; 1] = ["Ta180_m1"];
 
 fn load_values(text: &str, file: &str) -> HashMap<String, f64> {
     #[derive(serde::Deserialize)]
@@ -58,13 +67,18 @@ where
 
 /// Half-life and atomic mass lookups for a set of nuclides.
 ///
-/// A nuclide with a mass but no half-life is stable. Every lookup accepts any
-/// spelling [`nuclide::normalise`] does.
+/// A nuclide with a mass but no half-life is stable. A metastable state is not
+/// given that benefit on the strength of its ground state's mass: it has to be
+/// in one of the tables, or be marked stable by a chain file or by
+/// [`DecayData::with_overrides`]. Every lookup accepts any spelling
+/// [`nuclide::normalise`] does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecayData {
     half_lives: HashMap<String, f64>,
     masses: HashMap<String, f64>,
     alpha: Arc<HashMap<String, f64>>,
+    /// Nuclides a chain file or an override declared stable.
+    stable: HashSet<String>,
 }
 
 static DEFAULT: OnceLock<Arc<DecayData>> = OnceLock::new();
@@ -78,6 +92,7 @@ impl DecayData {
                     half_lives: load_values(HALF_LIFE_JSON, "half_life.json"),
                     masses: load_values(ATOMIC_MASS_JSON, "atomic_mass.json"),
                     alpha: Arc::new(load_values(ALPHA_FRACTION_JSON, "alpha_fraction.json")),
+                    stable: HashSet::new(),
                 })
             })
             .clone()
@@ -103,6 +118,7 @@ impl DecayData {
             half_lives: canonical_table(half_lives, "half-life")?,
             masses: canonical_table(atomic_masses, "atomic mass")?,
             alpha: DecayData::shared_default().alpha.clone(),
+            stable: HashSet::new(),
         })
     }
 
@@ -133,6 +149,7 @@ impl DecayData {
     pub fn from_chain_xml_str(text: &str, label: &str) -> Result<DecayData> {
         let base = DecayData::shared_default();
         let mut half_lives = base.half_lives.clone();
+        let mut stable = base.stable.clone();
         let document = roxmltree::Document::parse(text).map_err(|e| {
             Error::Invalid(format!("{label} is not readable as a depletion chain: {e}"))
         })?;
@@ -151,6 +168,7 @@ impl DecayData {
                 // stable, which has to be expressible or a chain can only ever
                 // add decay, never remove it. This is how OpenMC reads it.
                 half_lives.remove(&canonical);
+                stable.insert(canonical);
                 continue;
             };
             let value: f64 = raw.trim().parse().map_err(|_| {
@@ -164,6 +182,7 @@ impl DecayData {
                      positive and finite; omit the attribute to mark it stable."
                 )));
             }
+            stable.remove(&canonical);
             half_lives.insert(canonical, value);
         }
 
@@ -176,6 +195,7 @@ impl DecayData {
             half_lives,
             masses: base.masses.clone(),
             alpha: base.alpha.clone(),
+            stable,
         })
     }
 
@@ -188,13 +208,16 @@ impl DecayData {
         K: AsRef<str>,
     {
         let mut merged = self.half_lives.clone();
+        let mut stable = self.stable.clone();
         for (name, value) in half_lives {
             let canonical = nuclide::normalise(name.as_ref())?;
             match value {
                 None => {
                     merged.remove(&canonical);
+                    stable.insert(canonical);
                 }
                 Some(v) if v > 0.0 && v.is_finite() => {
+                    stable.remove(&canonical);
                     merged.insert(canonical, v);
                 }
                 Some(v) => {
@@ -209,6 +232,7 @@ impl DecayData {
             half_lives: merged,
             masses: self.masses.clone(),
             alpha: self.alpha.clone(),
+            stable,
         })
     }
 
@@ -219,15 +243,26 @@ impl DecayData {
     }
 
     pub(crate) fn knows_canonical(&self, canonical: &str) -> bool {
+        self.half_lives.contains_key(canonical) || self.known_stable(canonical)
+    }
+
+    /// Whether a nuclide with no half-life is one the tables call stable,
+    /// rather than one they simply do not hold.
+    fn known_stable(&self, canonical: &str) -> bool {
         self.masses.contains_key(canonical)
-            || self.half_lives.contains_key(canonical)
-            || self.masses.contains_key(nuclide::ground_state(canonical))
+            || self.stable.contains(canonical)
+            || (STABLE_ISOMERS.contains(&canonical)
+                && self.masses.contains_key(nuclide::ground_state(canonical)))
     }
 
     /// The half-life in seconds, or `None` if the nuclide is stable.
     ///
     /// A nuclide in neither table is an error, since "stable" would be a guess
-    /// rather than a fact.
+    /// rather than a fact. That includes a metastable state whose ground state
+    /// is tabulated: `Co60_m3` is not a stable nuclide because Co-60 has a
+    /// mass, it is a state the data does not hold, and treating it as stable
+    /// would give it no activity. Ta-180m, which is stable in practice, is the
+    /// one exception built in.
     pub fn half_life(&self, name: &str) -> Result<Option<f64>> {
         self.half_life_canonical(&nuclide::normalise(name)?)
     }
@@ -236,12 +271,7 @@ impl DecayData {
         if let Some(&value) = self.half_lives.get(canonical) {
             return Ok(Some(value));
         }
-        if self.masses.contains_key(canonical)
-            || self.masses.contains_key(nuclide::ground_state(canonical))
-        {
-            // ENDF/B-VIII.0 lists every isomer with a measurable half-life, so an
-            // isomer absent from it is one the evaluation treats as stable.
-            // Ta-180m is the case that arises in practice, at over 4.5e16 years.
+        if self.known_stable(canonical) {
             return Ok(None);
         }
         Err(Error::unknown_nuclide(canonical, "decay data"))

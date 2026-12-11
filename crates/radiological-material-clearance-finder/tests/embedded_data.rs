@@ -28,8 +28,8 @@ fn no_embedded_table_names_a_local_path() {
         &mut files,
     );
     assert!(
-        files.len() >= 9,
-        "expected the nine shipped tables, found {files:?}"
+        files.len() >= 10,
+        "expected the ten shipped tables, found {files:?}"
     );
 
     let mut leaks = Vec::new();

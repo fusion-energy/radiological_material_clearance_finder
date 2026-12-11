@@ -133,3 +133,31 @@ def test_an_unmeasured_alpha_branch_does_not_take_a_measured_branch_s_share():
     for name in ("Am234", "Pm128", "Ta164"):
         if data.knows(name):
             assert data.alpha_fraction(name) < 1.0, f"{name} is not a pure alpha emitter"
+
+
+@pytest.mark.parametrize("name", ["Co60_m3", "Ag108_m2", "Fe56_m1"])
+def test_an_isomer_the_data_does_not_hold_is_unknown_not_stable(name):
+    """Its ground state having a mass says nothing about the isomer."""
+    with pytest.raises(decay.UnknownNuclideError):
+        decay.half_life(name)
+    assert not decay.DecayData().knows(name)
+    # The mass is still the ground state's, which is all a mass needs.
+    assert decay.atomic_mass(name) == decay.atomic_mass(name.split("_")[0])
+
+
+def test_tantalum_180m_is_the_stable_isomer():
+    """It has never been seen to decay, and the German tables list it."""
+    assert decay.half_life("Ta180_m1") is None
+    assert decay.DecayData().knows("Ta180_m1")
+    assert decay.half_life("Ag108_m1") is not None
+
+
+def test_an_isomer_can_still_be_declared_stable(tmp_path):
+    declared = decay.DecayData().with_overrides({"Co60_m3": None})
+    assert declared.half_life("Co60_m3") is None
+    chain = decay.DecayData.from_chain_xml(
+        _chain(tmp_path, '<nuclide name="Co60_m3"/><nuclide name="Co60" half_life="1.0"/>')
+    )
+    assert chain.half_life("Co60_m3") is None
+    with pytest.raises(decay.UnknownNuclideError):
+        chain.half_life("Co60_m2")

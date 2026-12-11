@@ -10,9 +10,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyKeyError, PyOSError, PyTypeError, PyUserWarning, PyValueError};
+use pyo3::exceptions::{
+    PyAttributeError, PyKeyError, PyOSError, PyTypeError, PyUserWarning, PyValueError,
+};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyFrozenSet, PyTuple};
+use pyo3::types::{PyDict, PyFrozenSet, PyTuple, PyType};
 
 use radiological_material_clearance_finder as rmcf;
 use rmcf::{
@@ -32,6 +34,13 @@ create_exception!(
     PyKeyError,
     "Raised when a nuclide is absent from the decay data tables.\n\n\
      The canonical nuclide name is available as the ``name`` attribute."
+);
+create_exception!(
+    radiological_material_clearance_finder._core,
+    UnknownLimitSetError,
+    PyKeyError,
+    "Raised when a limit set name is not registered.\n\n\
+     The message lists the names that are."
 );
 create_exception!(
     radiological_material_clearance_finder._core,
@@ -61,7 +70,7 @@ fn to_py(error: rmcf::Error) -> PyErr {
             err
         }),
         rmcf::Error::InsufficientData(m) => InsufficientDataError::new_err(m),
-        rmcf::Error::UnknownLimitSet(m) => PyKeyError::new_err(m),
+        rmcf::Error::UnknownLimitSet(m) => UnknownLimitSetError::new_err(m),
         rmcf::Error::Ingrowth(m) => IngrowthError::new_err(m),
         rmcf::Error::Io(m) => PyOSError::new_err(m),
         rmcf::Error::Invalid(m) => PyValueError::new_err(m),
@@ -100,6 +109,96 @@ where
 
 fn strings_to_tuple<'py>(py: Python<'py>, items: &[String]) -> PyResult<Bound<'py, PyTuple>> {
     PyTuple::new(py, items)
+}
+
+fn type_name(obj: &Bound<'_, PyAny>) -> String {
+    obj.get_type()
+        .name()
+        .map_or_else(|_| "object".to_string(), |n| n.to_string())
+}
+
+/// The items of a mapping argument, with string keys.
+///
+/// Anything with an ``items()`` method is accepted, so a ``MappingProxyType``
+/// or any other ``collections.abc.Mapping`` works as a ``dict`` does. With
+/// ``nuclide_keys`` a key that is not a string is a NuclideNameError, the same
+/// exception a string that is not a nuclide raises.
+fn mapping_items<'py>(
+    obj: &Bound<'py, PyAny>,
+    what: &str,
+    nuclide_keys: bool,
+) -> PyResult<Vec<(String, Bound<'py, PyAny>)>> {
+    let items = match obj.call_method0("items") {
+        Ok(items) => items,
+        Err(e) if e.is_instance_of::<PyAttributeError>(obj.py()) => {
+            return Err(PyTypeError::new_err(format!(
+                "{what} must be a mapping, got {}",
+                type_name(obj)
+            )))
+        }
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for item in items.try_iter()? {
+        let (key, value): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item?.extract()?;
+        let key = if nuclide_keys {
+            name_of(&key)?
+        } else {
+            key.extract::<String>().map_err(|_| {
+                PyTypeError::new_err(format!(
+                    "{what} keys must be strings, got {}",
+                    type_name(&key)
+                ))
+            })?
+        };
+        out.push((key, value));
+    }
+    Ok(out)
+}
+
+fn number(value: &Bound<'_, PyAny>, what: &str, key: &str) -> PyResult<f64> {
+    value.extract::<f64>().map_err(|_| {
+        PyTypeError::new_err(format!(
+            "{what}[{key:?}] must be a number, got {}",
+            type_name(value)
+        ))
+    })
+}
+
+/// A mapping of nuclide name to number.
+fn nuclide_numbers(obj: &Bound<'_, PyAny>, what: &str) -> PyResult<Vec<(String, f64)>> {
+    mapping_items(obj, what, true)?
+        .into_iter()
+        .map(|(key, value)| {
+            let value = number(&value, what, &key)?;
+            Ok((key, value))
+        })
+        .collect()
+}
+
+/// An optional mapping of nuclide name to number, empty when absent.
+fn nuclide_number_map(
+    obj: Option<&Bound<'_, PyAny>>,
+    what: &str,
+) -> PyResult<BTreeMap<String, f64>> {
+    match obj {
+        Some(obj) => Ok(nuclide_numbers(obj, what)?.into_iter().collect()),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+/// An optional mapping of parent nuclide to a sequence of daughters.
+fn daughters_map(
+    obj: Option<&Bound<'_, PyAny>>,
+    what: &str,
+) -> PyResult<BTreeMap<String, Vec<String>>> {
+    let Some(obj) = obj else {
+        return Ok(BTreeMap::new());
+    };
+    mapping_items(obj, what, true)?
+        .into_iter()
+        .map(|(key, value)| Ok((key, value.extract::<Vec<String>>()?)))
+        .collect()
 }
 
 // ----------------------------------------------------------------------
@@ -245,9 +344,15 @@ impl PyDecayData {
     #[new]
     #[pyo3(signature = (half_lives=None, atomic_masses=None))]
     fn new(
-        half_lives: Option<BTreeMap<String, f64>>,
-        atomic_masses: Option<BTreeMap<String, f64>>,
+        half_lives: Option<&Bound<'_, PyAny>>,
+        atomic_masses: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let half_lives = half_lives
+            .map(|h| nuclide_numbers(h, "half_lives"))
+            .transpose()?;
+        let atomic_masses = atomic_masses
+            .map(|m| nuclide_numbers(m, "atomic_masses"))
+            .transpose()?;
         let base = DecayData::shared_default();
         if half_lives.is_none() && atomic_masses.is_none() {
             return Ok(PyDecayData { inner: base });
@@ -290,15 +395,26 @@ impl PyDecayData {
     /// Args:
     ///     half_lives: Half-lives in seconds, keyed by any accepted nuclide
     ///         spelling. A value of ``None`` marks a nuclide stable.
-    fn with_overrides(&self, half_lives: BTreeMap<String, Option<f64>>) -> PyResult<Self> {
+    fn with_overrides(&self, half_lives: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let half_lives = mapping_items(half_lives, "half_lives", true)?
+            .into_iter()
+            .map(|(key, value)| {
+                let value = if value.is_none() {
+                    None
+                } else {
+                    Some(number(&value, "half_lives", &key)?)
+                };
+                Ok((key, value))
+            })
+            .collect::<PyResult<Vec<(String, Option<f64>)>>>()?;
         Ok(PyDecayData {
             inner: Arc::new(self.inner.with_overrides(half_lives).py_err()?),
         })
     }
 
     /// Whether the tables cover this nuclide at all.
-    fn knows(&self, name: &str) -> PyResult<bool> {
-        self.inner.knows(name).py_err()
+    fn knows(&self, name: &Bound<'_, PyAny>) -> PyResult<bool> {
+        self.inner.knows(&name_of(name)?).py_err()
     }
 
     /// Return the half-life in seconds, or ``None`` if the nuclide is stable.
@@ -306,13 +422,13 @@ impl PyDecayData {
     /// Raises:
     ///     UnknownNuclideError: If the nuclide is in neither table, so
     ///         "stable" would be a guess rather than a fact.
-    fn half_life(&self, name: &str) -> PyResult<Option<f64>> {
-        self.inner.half_life(name).py_err()
+    fn half_life(&self, name: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+        self.inner.half_life(&name_of(name)?).py_err()
     }
 
     /// Return the decay constant in 1/s, zero for a stable nuclide.
-    fn decay_constant(&self, name: &str) -> PyResult<f64> {
-        self.inner.decay_constant(name).py_err()
+    fn decay_constant(&self, name: &Bound<'_, PyAny>) -> PyResult<f64> {
+        self.inner.decay_constant(&name_of(name)?).py_err()
     }
 
     /// Return the relative atomic mass in u.
@@ -324,13 +440,13 @@ impl PyDecayData {
     ///     UnknownNuclideError: If neither the nuclide nor its ground state has
     ///         a tabulated mass, since a guess would corrupt the mass of the
     ///         whole material.
-    fn atomic_mass(&self, name: &str) -> PyResult<f64> {
-        self.inner.atomic_mass(name).py_err()
+    fn atomic_mass(&self, name: &Bound<'_, PyAny>) -> PyResult<f64> {
+        self.inner.atomic_mass(&name_of(name)?).py_err()
     }
 
     /// Whether the nuclide has a tabulated half-life.
-    fn is_radioactive(&self, name: &str) -> PyResult<bool> {
-        self.inner.is_radioactive(name).py_err()
+    fn is_radioactive(&self, name: &Bound<'_, PyAny>) -> PyResult<bool> {
+        self.inner.is_radioactive(&name_of(name)?).py_err()
     }
 
     /// Fraction of this nuclide's decays that proceed by alpha emission.
@@ -338,8 +454,58 @@ impl PyDecayData {
     /// Returns 0.0 for a nuclide with no alpha branch, which includes every
     /// metastable state. Bi-212, which branches 35.94 percent alpha, returns
     /// 0.3594.
-    fn alpha_fraction(&self, name: &str) -> PyResult<f64> {
-        self.inner.alpha_fraction(name).py_err()
+    fn alpha_fraction(&self, name: &Bound<'_, PyAny>) -> PyResult<f64> {
+        self.inner.alpha_fraction(&name_of(name)?).py_err()
+    }
+
+    /// Equal when the tables hold the same half-lives and masses.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, PyDecayData>>()
+            .is_ok_and(|o| Arc::ptr_eq(&o.inner, &self.inner) || *o.inner == *self.inner)
+    }
+
+    /// Hash by table sizes, which equal tables share.
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.inner.half_lives().len().hash(&mut hasher);
+        self.inner.atomic_masses().len().hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Pickle support. The shared default tables come back as the shared
+    /// default, so unpickled materials keep sharing one copy.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
+        let inner = &slf.get().inner;
+        let module = py.import("radiological_material_clearance_finder._core")?;
+        if Arc::ptr_eq(inner, &DecayData::shared_default()) {
+            return Ok((module.getattr("default_decay_data")?, PyTuple::empty(py)));
+        }
+        let half_lives = PyDict::new(py);
+        for (name, value) in inner.half_lives() {
+            half_lives.set_item(name, value)?;
+        }
+        let masses = PyDict::new(py);
+        for (name, value) in inner.atomic_masses() {
+            masses.set_item(name, value)?;
+        }
+        Ok((
+            slf.get_type().into_any(),
+            PyTuple::new(py, [half_lives, masses])?,
+        ))
+    }
+
+    /// The tables are immutable, so a copy is the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 
     fn __repr__(&self) -> String {
@@ -361,32 +527,32 @@ fn default_decay_data() -> PyDecayData {
 
 /// Half-life in seconds from the default tables, ``None`` if stable.
 #[pyfunction]
-fn half_life(name: &str) -> PyResult<Option<f64>> {
-    rmcf::decay::half_life(name).py_err()
+fn half_life(name: &Bound<'_, PyAny>) -> PyResult<Option<f64>> {
+    rmcf::decay::half_life(&name_of(name)?).py_err()
 }
 
 /// Decay constant in 1/s from the default tables, zero if stable.
 #[pyfunction]
-fn decay_constant(name: &str) -> PyResult<f64> {
-    rmcf::decay::decay_constant(name).py_err()
+fn decay_constant(name: &Bound<'_, PyAny>) -> PyResult<f64> {
+    rmcf::decay::decay_constant(&name_of(name)?).py_err()
 }
 
 /// Relative atomic mass in u from the default tables.
 #[pyfunction]
-fn atomic_mass(name: &str) -> PyResult<f64> {
-    rmcf::decay::atomic_mass(name).py_err()
+fn atomic_mass(name: &Bound<'_, PyAny>) -> PyResult<f64> {
+    rmcf::decay::atomic_mass(&name_of(name)?).py_err()
 }
 
 /// Whether the nuclide is radioactive according to the default tables.
 #[pyfunction]
-fn is_radioactive(name: &str) -> PyResult<bool> {
-    rmcf::decay::is_radioactive(name).py_err()
+fn is_radioactive(name: &Bound<'_, PyAny>) -> PyResult<bool> {
+    rmcf::decay::is_radioactive(&name_of(name)?).py_err()
 }
 
 /// Fraction of decays proceeding by alpha emission, from the default tables.
 #[pyfunction]
-fn alpha_fraction(name: &str) -> PyResult<f64> {
-    rmcf::decay::alpha_fraction(name).py_err()
+fn alpha_fraction(name: &Bound<'_, PyAny>) -> PyResult<f64> {
+    rmcf::decay::alpha_fraction(&name_of(name)?).py_err()
 }
 
 // ----------------------------------------------------------------------
@@ -426,18 +592,65 @@ fn alpha_fraction(name: &str) -> PyResult<f64> {
 )]
 struct PyMaterial {
     inner: Material,
+    /// What the material was built from, kept so it can be pickled: the core
+    /// type does not expose its basis.
+    basis: Basis,
+    amounts: Vec<(String, f64)>,
+    density: Option<f64>,
+}
+
+/// Which constructor a material came from.
+#[derive(Clone, Copy)]
+enum Basis {
+    AtomCounts,
+    AtomDensities,
+    Masses,
+    MassFractions,
+    SpecificActivities,
+}
+
+impl Basis {
+    const ALL: [Basis; 5] = [
+        Basis::AtomCounts,
+        Basis::AtomDensities,
+        Basis::Masses,
+        Basis::MassFractions,
+        Basis::SpecificActivities,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Basis::AtomCounts => "atom_counts",
+            Basis::AtomDensities => "atom_densities",
+            Basis::Masses => "masses",
+            Basis::MassFractions => "mass_fractions",
+            Basis::SpecificActivities => "specific_activities",
+        }
+    }
+
+    fn build(self, amounts: &[(String, f64)]) -> rmcf::Result<Material> {
+        let pairs = amounts.iter().map(|(name, value)| (name.as_str(), *value));
+        match self {
+            Basis::AtomCounts => Material::from_atom_counts(pairs),
+            Basis::AtomDensities => Material::from_atom_densities(pairs),
+            Basis::Masses => Material::from_masses(pairs),
+            Basis::MassFractions => Material::from_mass_fractions(pairs),
+            Basis::SpecificActivities => Material::from_specific_activities(pairs),
+        }
+    }
 }
 
 impl PyMaterial {
-    fn finish(
-        py: Python<'_>,
-        material: rmcf::Result<Material>,
+    /// Build without the truncated-inventory warning, which `finish` adds.
+    fn assemble(
+        basis: Basis,
+        amounts: Vec<(String, f64)>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
         decay_data: Option<PyRef<'_, PyDecayData>>,
     ) -> PyResult<Self> {
-        let mut material = material.py_err()?.with_name(name);
+        let mut material = basis.build(&amounts).py_err()?.with_name(name);
         if let Some(data) = decay_data {
             material = material.with_decay_data(data.inner.clone());
         }
@@ -447,7 +660,28 @@ impl PyMaterial {
         if let Some(v) = volume {
             material = material.with_volume(v).py_err()?;
         }
-        if material.looks_truncated() {
+        Ok(PyMaterial {
+            inner: material,
+            basis,
+            amounts,
+            density,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        py: Python<'_>,
+        basis: Basis,
+        amounts: &Bound<'_, PyAny>,
+        what: &str,
+        density: Option<f64>,
+        volume: Option<f64>,
+        name: String,
+        decay_data: Option<PyRef<'_, PyDecayData>>,
+    ) -> PyResult<Self> {
+        let amounts = nuclide_numbers(amounts, what)?;
+        let built = Self::assemble(basis, amounts, density, volume, name, decay_data)?;
+        if built.inner.looks_truncated() {
             warn(
                 py,
                 "every nuclide in this material is radioactive, so the total mass used \
@@ -456,7 +690,7 @@ impl PyMaterial {
                  activity will be far too high.",
             )?;
         }
-        Ok(PyMaterial { inner: material })
+        Ok(built)
     }
 }
 
@@ -466,7 +700,7 @@ impl PyMaterial {
     #[pyo3(signature = (atoms=None, *, density=None, volume=None, name=String::new(), decay_data=None))]
     fn new(
         py: Python<'_>,
-        atoms: Option<BTreeMap<String, f64>>,
+        atoms: Option<&Bound<'_, PyAny>>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
@@ -480,7 +714,9 @@ impl PyMaterial {
         })?;
         Self::finish(
             py,
-            Material::from_atom_counts(atoms),
+            Basis::AtomCounts,
+            atoms,
+            "atoms",
             density,
             volume,
             name,
@@ -500,7 +736,7 @@ impl PyMaterial {
     #[pyo3(signature = (atoms, *, density=None, volume=None, name=String::new(), decay_data=None))]
     fn from_atom_counts(
         py: Python<'_>,
-        atoms: BTreeMap<String, f64>,
+        atoms: &Bound<'_, PyAny>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
@@ -508,7 +744,9 @@ impl PyMaterial {
     ) -> PyResult<Self> {
         Self::finish(
             py,
-            Material::from_atom_counts(atoms),
+            Basis::AtomCounts,
+            atoms,
+            "atoms",
             density,
             volume,
             name,
@@ -536,7 +774,7 @@ impl PyMaterial {
     #[pyo3(signature = (densities, *, volume=None, density=None, name=String::new(), decay_data=None))]
     fn from_atom_densities(
         py: Python<'_>,
-        densities: BTreeMap<String, f64>,
+        densities: &Bound<'_, PyAny>,
         volume: Option<f64>,
         density: Option<f64>,
         name: String,
@@ -552,7 +790,9 @@ impl PyMaterial {
         }
         Self::finish(
             py,
-            Material::from_atom_densities(densities),
+            Basis::AtomDensities,
+            densities,
+            "densities",
             None,
             volume,
             name,
@@ -573,7 +813,7 @@ impl PyMaterial {
     #[pyo3(signature = (masses, *, density=None, volume=None, name=String::new(), decay_data=None))]
     fn from_masses(
         py: Python<'_>,
-        masses: BTreeMap<String, f64>,
+        masses: &Bound<'_, PyAny>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
@@ -581,7 +821,9 @@ impl PyMaterial {
     ) -> PyResult<Self> {
         Self::finish(
             py,
-            Material::from_masses(masses),
+            Basis::Masses,
+            masses,
+            "masses",
             density,
             volume,
             name,
@@ -601,7 +843,7 @@ impl PyMaterial {
     #[pyo3(signature = (fractions, *, density=None, volume=None, name=String::new(), decay_data=None))]
     fn from_mass_fractions(
         py: Python<'_>,
-        fractions: BTreeMap<String, f64>,
+        fractions: &Bound<'_, PyAny>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
@@ -609,7 +851,9 @@ impl PyMaterial {
     ) -> PyResult<Self> {
         Self::finish(
             py,
-            Material::from_mass_fractions(fractions),
+            Basis::MassFractions,
+            fractions,
+            "fractions",
             density,
             volume,
             name,
@@ -633,7 +877,7 @@ impl PyMaterial {
     #[pyo3(signature = (activities, *, density=None, volume=None, name=String::new(), decay_data=None))]
     fn from_specific_activities(
         py: Python<'_>,
-        activities: BTreeMap<String, f64>,
+        activities: &Bound<'_, PyAny>,
         density: Option<f64>,
         volume: Option<f64>,
         name: String,
@@ -641,7 +885,9 @@ impl PyMaterial {
     ) -> PyResult<Self> {
         Self::finish(
             py,
-            Material::from_specific_activities(activities),
+            Basis::SpecificActivities,
+            activities,
+            "activities",
             density,
             volume,
             name,
@@ -763,6 +1009,47 @@ impl PyMaterial {
         }
     }
 
+    /// Pickle support: the constructor's inputs, rebuilt without repeating the
+    /// truncated-inventory warning.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
+        let this = slf.borrow();
+        let rebuild = py
+            .import("radiological_material_clearance_finder._core")?
+            .getattr("_rebuild_material")?;
+        let amounts = PyDict::new(py);
+        // As given, so spellings that normalise to one nuclide are summed on
+        // the way back in exactly as they were the first time.
+        for (name, value) in &this.amounts {
+            amounts.set_item(name, value)?;
+        }
+        let args = (
+            this.basis.as_str(),
+            amounts,
+            this.density,
+            this.inner.volume(),
+            this.inner.name.clone(),
+            this.decay_data(),
+        );
+        Ok((rebuild, args.into_pyobject(py)?))
+    }
+
+    /// A copy that can be renamed or given another volume independently.
+    fn __copy__(&self) -> Self {
+        PyMaterial {
+            inner: self.inner.clone(),
+            basis: self.basis,
+            amounts: self.amounts.clone(),
+            density: self.density,
+        }
+    }
+
+    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+        self.__copy__()
+    }
+
     fn __repr__(&self) -> String {
         let count = self.inner.nuclides().count();
         if self.inner.name.is_empty() {
@@ -771,6 +1058,30 @@ impl PyMaterial {
             format!("Material('{}', {count} nuclides)", self.inner.name)
         }
     }
+}
+
+/// Rebuild a pickled `Material`. Not part of the public interface.
+#[pyfunction]
+fn _rebuild_material(
+    basis: &str,
+    amounts: &Bound<'_, PyAny>,
+    density: Option<f64>,
+    volume: Option<f64>,
+    name: String,
+    decay_data: Option<PyRef<'_, PyDecayData>>,
+) -> PyResult<PyMaterial> {
+    let basis = Basis::ALL
+        .into_iter()
+        .find(|b| b.as_str() == basis)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown material basis '{basis}'")))?;
+    PyMaterial::assemble(
+        basis,
+        nuclide_numbers(amounts, "amounts")?,
+        density,
+        volume,
+        name,
+        decay_data,
+    )
 }
 
 // ----------------------------------------------------------------------
@@ -791,13 +1102,6 @@ impl PyMaterial {
 ///         for a total activity limit, which needs the material's mass.
 ///     limits: Limit per nuclide name. A whole chain "sec" value goes under a
 ///         ``_sec`` key, such as ``U238_sec``.
-///     gross_limits: Limits on summed activity in place of ``limits``, by a
-///         name such as ``alpha``. Each value is a dict with ``limit``, and
-///         optionally ``emission`` (``all``, ``alpha`` or ``beta_gamma``),
-///         ``nuclides`` (only these count) or ``exclude`` (these never count).
-///         Each is a test of its own, so the index is the largest ratio. UK
-///         LLW is ``{"alpha": {"limit": 4e3, "emission": "alpha"},
-///         "beta_gamma": {"limit": 12e3, "emission": "beta_gamma"}}``.
 ///     jurisdiction: Issuing authority, such as ``UK`` or ``Germany``.
 ///     default_limit: Limit applied to a nuclide absent from ``limits``, or
 ///         ``None`` where the regulation has no catch-all. Three UK sets define
@@ -832,6 +1136,14 @@ impl PyMaterial {
 ///     url: Where the source was retrieved from.
 ///     retrieved: When it was retrieved.
 ///     notes: Anything else worth knowing.
+///     gross_limits: Limits on summed activity in place of ``limits``, by a
+///         name such as ``alpha``. Each value is a dict with ``limit``, and
+///         optionally ``emission`` (``all``, ``alpha`` or ``beta_gamma``),
+///         ``nuclides`` (only these count) or ``exclude`` (these never count).
+///         Each is a test of its own, so the index is the largest ratio. UK
+///         LLW is ``{"alpha": {"limit": 4e3, "emission": "alpha"},
+///         "beta_gamma": {"limit": 12e3, "emission": "beta_gamma"}}``. Listed
+///         last so the positional order of the older parameters is unchanged.
 #[pyclass(
     name = "LimitSet",
     module = "radiological_material_clearance_finder._core",
@@ -853,11 +1165,11 @@ fn daughters_to_dict<'py>(
 }
 
 /// Read one gross limit from its dict form, refusing keys it does not know.
-fn gross_from_dict(group: &str, d: &Bound<'_, PyDict>) -> PyResult<GrossLimit> {
+fn gross_from_dict(group: &str, d: &Bound<'_, PyAny>) -> PyResult<GrossLimit> {
     let mut limit = None;
     let mut gross = GrossLimit::new(f64::NAN, Emission::All);
-    for (key, value) in d.iter() {
-        match key.extract::<String>()?.as_str() {
+    for (key, value) in mapping_items(d, &format!("gross_limits[{group}]"), false)? {
+        match key.as_str() {
             "limit" => limit = Some(value.extract::<f64>()?),
             "emission" => gross.emission = value.extract::<String>()?.parse().py_err()?,
             "nuclides" => gross.nuclides = value.extract()?,
@@ -879,31 +1191,30 @@ fn gross_from_dict(group: &str, d: &Bound<'_, PyDict>) -> PyResult<GrossLimit> {
 impl PyLimitSet {
     #[new]
     #[pyo3(signature = (
-        name, label, units, limits=BTreeMap::new(), gross_limits=BTreeMap::new(),
+        name, label, units, limits=None,
         jurisdiction=String::new(), default_limit=None,
-        unlimited=Vec::new(), secular_equilibrium=BTreeMap::new(),
-        secular_equilibrium_sec=BTreeMap::new(), limits_secular_equilibrium=BTreeMap::new(),
-        metal_overrides=BTreeMap::new(), limits_per_gram=BTreeMap::new(),
-        limits_upper=BTreeMap::new(), dynamic_rule=None, min_half_life_scope=None,
+        unlimited=Vec::new(), secular_equilibrium=None,
+        secular_equilibrium_sec=None, limits_secular_equilibrium=None,
+        metal_overrides=None, limits_per_gram=None,
+        limits_upper=None, dynamic_rule=None, min_half_life_scope=None,
         threshold=1.0, source=String::new(), url=String::new(), retrieved=String::new(),
-        notes=String::new(),
+        notes=String::new(), gross_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         name: String,
         label: String,
         units: String,
-        limits: BTreeMap<String, f64>,
-        gross_limits: BTreeMap<String, Bound<'_, PyDict>>,
+        limits: Option<&Bound<'_, PyAny>>,
         jurisdiction: String,
         default_limit: Option<f64>,
         unlimited: Vec<String>,
-        secular_equilibrium: BTreeMap<String, Vec<String>>,
-        secular_equilibrium_sec: BTreeMap<String, Vec<String>>,
-        limits_secular_equilibrium: BTreeMap<String, f64>,
-        metal_overrides: BTreeMap<String, f64>,
-        limits_per_gram: BTreeMap<String, f64>,
-        limits_upper: BTreeMap<String, f64>,
+        secular_equilibrium: Option<&Bound<'_, PyAny>>,
+        secular_equilibrium_sec: Option<&Bound<'_, PyAny>>,
+        limits_secular_equilibrium: Option<&Bound<'_, PyAny>>,
+        metal_overrides: Option<&Bound<'_, PyAny>>,
+        limits_per_gram: Option<&Bound<'_, PyAny>>,
+        limits_upper: Option<&Bound<'_, PyAny>>,
         dynamic_rule: Option<String>,
         min_half_life_scope: Option<f64>,
         threshold: f64,
@@ -911,25 +1222,39 @@ impl PyLimitSet {
         url: String,
         retrieved: String,
         notes: String,
+        gross_limits: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let gross_limits = match gross_limits {
+            Some(groups) => mapping_items(groups, "gross_limits", false)?
+                .into_iter()
+                .map(|(group, d)| {
+                    let gross = gross_from_dict(&group, &d)?;
+                    Ok((group, gross))
+                })
+                .collect::<PyResult<_>>()?,
+            None => BTreeMap::new(),
+        };
         let data = LimitSetData {
             name,
             label,
             units,
-            limits,
-            gross_limits: gross_limits
-                .into_iter()
-                .map(|(group, d)| Ok((group.clone(), gross_from_dict(&group, &d)?)))
-                .collect::<PyResult<_>>()?,
+            limits: nuclide_number_map(limits, "limits")?,
+            gross_limits,
             jurisdiction,
             default_limit,
             unlimited,
-            secular_equilibrium,
-            secular_equilibrium_sec,
-            limits_secular_equilibrium,
-            metal_overrides,
-            limits_per_gram,
-            limits_upper,
+            secular_equilibrium: daughters_map(secular_equilibrium, "secular_equilibrium")?,
+            secular_equilibrium_sec: daughters_map(
+                secular_equilibrium_sec,
+                "secular_equilibrium_sec",
+            )?,
+            limits_secular_equilibrium: nuclide_number_map(
+                limits_secular_equilibrium,
+                "limits_secular_equilibrium",
+            )?,
+            metal_overrides: nuclide_number_map(metal_overrides, "metal_overrides")?,
+            limits_per_gram: nuclide_number_map(limits_per_gram, "limits_per_gram")?,
+            limits_upper: nuclide_number_map(limits_upper, "limits_upper")?,
             dynamic_rule,
             min_half_life_scope,
             threshold,
@@ -1060,8 +1385,19 @@ impl PyLimitSet {
     }
 
     /// Daughters whose activity this set's limit for ``parent`` already covers.
-    fn daughters_of<'py>(&self, py: Python<'py>, parent: &str) -> PyResult<Bound<'py, PyTuple>> {
-        strings_to_tuple(py, self.inner.daughters_of(parent))
+    ///
+    /// Args:
+    ///     parent: A nuclide name in any spelling `normalise` accepts.
+    ///
+    /// Raises:
+    ///     NuclideNameError: If ``parent`` is not a single nuclide.
+    fn daughters_of<'py>(
+        &self,
+        py: Python<'py>,
+        parent: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let parent = rmcf::nuclide::normalise(&name_of(parent)?).py_err()?;
+        strings_to_tuple(py, self.inner.daughters_of(&parent))
     }
 
     /// Every nuclide this set names, whether limited or explicitly unlimited.
@@ -1073,9 +1409,66 @@ impl PyLimitSet {
         PyFrozenSet::new(py, self.inner.covered_nuclides())
     }
 
-    /// The number of nuclides limited, not counting whole chain variants.
+    /// The number of limits the set holds: one per nuclide limited, not
+    /// counting whole chain variants, plus one per gross limit.
     fn __len__(&self) -> usize {
-        self.inner.len()
+        let per_nuclide = self
+            .inner
+            .limits()
+            .keys()
+            .filter(|n| !n.ends_with("_sec"))
+            .count();
+        per_nuclide + self.inner.gross_limits().len()
+    }
+
+    /// Always true. Without this a set would be falsy whenever ``len`` is zero,
+    /// so ``if limit_set:`` would skip a set that limits only through its
+    /// catch-all or per-gram values.
+    fn __bool__(&self) -> bool {
+        true
+    }
+
+    /// Pickle support: the constructor's arguments, in positional order.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyType>, Bound<'py, PyTuple>)> {
+        const ARGUMENTS: [&str; 21] = [
+            "name",
+            "label",
+            "units",
+            "limits",
+            "jurisdiction",
+            "default_limit",
+            "unlimited",
+            "secular_equilibrium",
+            "secular_equilibrium_sec",
+            "limits_secular_equilibrium",
+            "metal_overrides",
+            "limits_per_gram",
+            "limits_upper",
+            "dynamic_rule",
+            "min_half_life_scope",
+            "threshold",
+            "source",
+            "url",
+            "retrieved",
+            "notes",
+            "gross_limits",
+        ];
+        let args = ARGUMENTS
+            .iter()
+            .map(|name| slf.getattr(*name))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok((slf.get_type(), PyTuple::new(slf.py(), args)?))
+    }
+
+    /// A limit set is immutable, so a copy is the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
@@ -1126,32 +1519,47 @@ fn limit_sets<'py>(py: Python<'py>, jurisdiction: Option<&str>) -> PyResult<Boun
 ///         returned as is.
 ///
 /// Raises:
-///     KeyError: If no such set is registered, listing the ones that are.
+///     UnknownLimitSetError: If no such set is registered, listing the ones
+///         that are. A subclass of KeyError.
 #[pyfunction]
-fn get_limit_set(name: &Bound<'_, PyAny>) -> PyResult<PyLimitSet> {
-    Ok(PyLimitSet {
+fn get_limit_set<'py>(name: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if name.is_instance_of::<PyLimitSet>() {
+        return Ok(name.clone());
+    }
+    let set = PyLimitSet {
         inner: resolve_set(name)?,
-    })
+    };
+    Ok(Bound::new(name.py(), set)?.into_any())
 }
 
 /// Add a limit set at runtime, for a site-specific or draft table.
 ///
 /// Args:
 ///     limit_set: The set to register. Replaces any set of the same name,
-///         warning first if that name came from the shipped regulatory data,
-///         since shadowing a published table by accident would be hard to spot
-///         in a result that only records the name.
+///         warning if that name came from the shipped regulatory data, since
+///         shadowing a published table by accident would be hard to spot in a
+///         result that only records the name. If that warning is raised as an
+///         error, the set it would have replaced is left in place.
 #[pyfunction]
 fn register_limit_set(py: Python<'_>, limit_set: PyRef<'_, PyLimitSet>) -> PyResult<()> {
     let name = limit_set.inner.name().to_string();
+    let previous = rmcf::get_limit_set(&name).ok();
     if rmcf::register_limit_set((*limit_set.inner).clone()) {
-        warn(
+        let warned = warn(
             py,
             &format!(
                 "replacing the limit set '{name}', which came from the shipped regulatory \
                  data. Results will report that name while using the new table."
             ),
-        )?;
+        );
+        if let Err(error) = warned {
+            // Warnings turned into errors: the call failed, so it must not have
+            // replaced anything either.
+            if let Some(previous) = previous {
+                rmcf::register_limit_set((*previous).clone());
+            }
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -1288,9 +1696,17 @@ impl PyClearanceResult {
     /// of it, in which case the remainder is what the ratio was computed from.
     ///
     /// Args:
-    ///     nuclide: Canonical nuclide name.
-    fn assessed_activity(&self, nuclide: &str) -> f64 {
-        self.inner.assessed_activity(nuclide)
+    ///     nuclide: A nuclide name in any spelling `normalise` accepts.
+    ///
+    /// Returns:
+    ///     The activity in this result's units, zero for a nuclide the
+    ///     material does not hold.
+    ///
+    /// Raises:
+    ///     NuclideNameError: If ``nuclide`` is not a single nuclide.
+    fn assessed_activity(&self, nuclide: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let nuclide = rmcf::nuclide::normalise(&name_of(nuclide)?).py_err()?;
+        Ok(self.inner.assessed_activity(&nuclide))
     }
 
     /// The nuclides contributing most to the index.
@@ -1326,6 +1742,58 @@ impl PyClearanceResult {
         Ok(d)
     }
 
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, PyClearanceResult>>()
+            .is_ok_and(|o| o.inner == self.inner)
+    }
+
+    /// Hash by set and material name, which equal results share.
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.inner.limit_set.hash(&mut hasher);
+        self.inner.material_name.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Pickle support.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
+        let r = &slf.get().inner;
+        let rebuild = py
+            .import("radiological_material_clearance_finder._core")?
+            .getattr("_rebuild_clearance_result")?;
+        let state = PyDict::new(py);
+        state.set_item("limit_set", &r.limit_set)?;
+        state.set_item("index", r.index)?;
+        state.set_item("threshold", r.threshold)?;
+        state.set_item("units", r.units.as_str())?;
+        state.set_item("by_nuclide", r.by_nuclide.clone())?;
+        state.set_item("activities", r.activities.clone())?;
+        state.set_item("limits_used", r.limits_used.clone())?;
+        state.set_item("defaulted", r.defaulted.clone())?;
+        state.set_item("excluded", r.excluded.clone())?;
+        state.set_item("credited", r.credited.clone())?;
+        state.set_item("uncovered", r.uncovered.clone())?;
+        state.set_item("unlimited", r.unlimited.clone())?;
+        state.set_item("out_of_scope", r.out_of_scope)?;
+        state.set_item("gross", r.gross.clone())?;
+        state.set_item("material_name", &r.material_name)?;
+        Ok((rebuild, PyTuple::new(py, [state])?))
+    }
+
+    /// A result is immutable, so a copy is the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
+
     fn __str__(&self) -> String {
         self.inner.to_string()
     }
@@ -1342,6 +1810,40 @@ impl PyClearanceResult {
             }
         )
     }
+}
+
+fn state_item<'py, T>(state: &Bound<'py, PyDict>, key: &str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py, Error = PyErr>,
+{
+    state
+        .get_item(key)?
+        .ok_or_else(|| PyKeyError::new_err(key.to_string()))?
+        .extract()
+}
+
+/// Rebuild a pickled `ClearanceResult`. Not part of the public interface.
+#[pyfunction]
+fn _rebuild_clearance_result(state: &Bound<'_, PyDict>) -> PyResult<PyClearanceResult> {
+    Ok(PyClearanceResult {
+        inner: rmcf::ClearanceResult {
+            limit_set: state_item(state, "limit_set")?,
+            index: state_item(state, "index")?,
+            threshold: state_item(state, "threshold")?,
+            units: units(&state_item::<String>(state, "units")?)?,
+            by_nuclide: state_item(state, "by_nuclide")?,
+            activities: state_item(state, "activities")?,
+            limits_used: state_item(state, "limits_used")?,
+            defaulted: state_item(state, "defaulted")?,
+            excluded: state_item(state, "excluded")?,
+            credited: state_item(state, "credited")?,
+            uncovered: state_item(state, "uncovered")?,
+            unlimited: state_item(state, "unlimited")?,
+            out_of_scope: state_item(state, "out_of_scope")?,
+            gross: state_item(state, "gross")?,
+            material_name: state_item(state, "material_name")?,
+        },
+    })
 }
 
 fn options(metal: bool, apply_default_limit: bool, exclude_daughters: bool) -> ClearanceOptions {
@@ -1553,6 +2055,50 @@ impl PyUkWasteCategory {
         &self.inner.reason
     }
 
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, PyUkWasteCategory>>()
+            .is_ok_and(|o| o.inner == self.inner)
+    }
+
+    /// Hash by category and reason, which equal results share.
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.inner.category.hash(&mut hasher);
+        self.inner.reason.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Pickle support.
+    fn __reduce__<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+        let py = slf.py();
+        let c = &slf.get().inner;
+        let rebuild = py
+            .import("radiological_material_clearance_finder._core")?
+            .getattr("_rebuild_uk_waste_category")?;
+        let args = (
+            c.category.as_str(),
+            c.alpha,
+            c.beta_gamma,
+            c.tritium_and_c14,
+            c.total,
+            c.reason.clone(),
+        );
+        Ok((rebuild, args.into_pyobject(py)?))
+    }
+
+    /// A category is immutable, so a copy is the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
+
     fn __str__(&self) -> String {
         self.inner.to_string()
     }
@@ -1563,6 +2109,36 @@ impl PyUkWasteCategory {
             self.inner.category, self.inner.total
         )
     }
+}
+
+/// Rebuild a pickled `UKWasteCategory`. Not part of the public interface.
+#[pyfunction]
+fn _rebuild_uk_waste_category(
+    category: &str,
+    alpha: f64,
+    beta_gamma: f64,
+    tritium_and_c14: f64,
+    total: f64,
+    reason: String,
+) -> PyResult<PyUkWasteCategory> {
+    let category = [
+        rmcf::UkCategory::Vllw,
+        rmcf::UkCategory::Llw,
+        rmcf::UkCategory::Ilw,
+    ]
+    .into_iter()
+    .find(|c| c.as_str() == category)
+    .ok_or_else(|| PyValueError::new_err(format!("unknown UK waste category '{category}'")))?;
+    Ok(PyUkWasteCategory {
+        inner: rmcf::UkWasteCategory {
+            category,
+            alpha,
+            beta_gamma,
+            tritium_and_c14,
+            total,
+            reason,
+        },
+    })
 }
 
 /// Classify a material against the UK solid low level waste categories.
@@ -1706,6 +2282,21 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         py.get_type::<InsufficientDataError>(),
     )?;
     m.add("IngrowthError", py.get_type::<IngrowthError>())?;
+    m.add(
+        "UnknownLimitSetError",
+        py.get_type::<UnknownLimitSetError>(),
+    )?;
+    // KeyError shows a lone argument as its repr, which wraps these messages
+    // in quotes and escapes the ones inside. Show the message as written.
+    let plain = py.eval(
+        c"lambda self: self.args[0] if len(self.args) == 1 and isinstance(self.args[0], str) else KeyError.__str__(self)",
+        None,
+        None,
+    )?;
+    py.get_type::<UnknownNuclideError>()
+        .setattr("__str__", &plain)?;
+    py.get_type::<UnknownLimitSetError>()
+        .setattr("__str__", &plain)?;
     m.add_function(wrap_pyfunction!(parse, m)?)?;
     m.add_function(wrap_pyfunction!(normalise, m)?)?;
     m.add_function(wrap_pyfunction!(parse_regulatory, m)?)?;
@@ -1728,6 +2319,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let units: Vec<&str> = ActivityUnit::ALL.iter().map(|u| u.as_str()).collect();
     m.add("ACTIVITY_UNITS", PyTuple::new(py, units)?)?;
     m.add_class::<PyMaterial>()?;
+    m.add_function(wrap_pyfunction!(_rebuild_material, m)?)?;
 
     let rules: Vec<&str> = rmcf::DynamicRule::ALL.iter().map(|r| r.as_str()).collect();
     m.add("DYNAMIC_RULES", PyTuple::new(py, rules)?)?;
@@ -1738,6 +2330,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add("EQUILIBRIUM_TOLERANCE", rmcf::EQUILIBRIUM_TOLERANCE)?;
     m.add_class::<PyClearanceResult>()?;
+    m.add_function(wrap_pyfunction!(_rebuild_clearance_result, m)?)?;
     m.add_function(wrap_pyfunction!(clearance_index, m)?)?;
     m.add_function(wrap_pyfunction!(clearance_indices, m)?)?;
     m.add_function(wrap_pyfunction!(clearable_routes, m)?)?;
@@ -1760,6 +2353,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_class::<PyUkWasteCategory>()?;
     m.add_function(wrap_pyfunction!(nrc_waste_class, m)?)?;
+    m.add_function(wrap_pyfunction!(_rebuild_uk_waste_category, m)?)?;
     m.add_function(wrap_pyfunction!(uk_waste_category, m)?)?;
     m.add_function(wrap_pyfunction!(alpha_activity, m)?)?;
     m.add_function(wrap_pyfunction!(beta_gamma_activity, m)?)?;

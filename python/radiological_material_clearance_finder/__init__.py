@@ -18,9 +18,9 @@ see `limit_sets` for what is available and
 `get_limit_set` for the
 provenance of any one of them.
 
-OpenMC is not a dependency. To start from an OpenMC material, use
-`from_openmc_material`,
-which imports OpenMC only when called.
+OpenMC is not a dependency. To start from an OpenMC material use
+`from_openmc_material`, and from a depletion `from_depletion_results`. Neither
+imports OpenMC: they only call methods on the objects they are given.
 """
 from __future__ import annotations
 
@@ -40,17 +40,31 @@ from .decay import (
     alpha_fraction,
     atomic_mass,
     decay_constant,
+    default_decay_data,
     half_life,
+    is_radioactive,
 )
 from .index import ClearanceResult, clearable_routes, clearance_index, clearance_indices
-from .limits import LimitSet, get_limit_set, limit_sets, register_limit_set
+from .limits import (
+    LimitSet,
+    UnknownLimitSetError,
+    get_limit_set,
+    limit_sets,
+    register_limit_set,
+)
 from .material import ACTIVITY_UNITS, InsufficientDataError, Material
 from .nuclide import NuclideNameError, normalise
+from .openmc_interop import from_depletion_results, from_openmc_material
 
 # The distribution's own version, in the PEP 440 spelling pip and PyPI use. The
 # extension's _core.__version__ is the crate's, which spells a pre-release
 # 0.2.0-rc.1 where the wheel says 0.2.0rc1.
-__version__ = _metadata.version("radiological-material-clearance-finder")
+try:
+    __version__ = _metadata.version("radiological-material-clearance-finder")
+except _metadata.PackageNotFoundError:
+    # Imported from a source tree with a built extension but no installed
+    # distribution. The crate's version is the same release, spelled Cargo's way.
+    from ._core import __version__
 
 __all__ = [
     "Material",
@@ -75,10 +89,15 @@ __all__ = [
     "decay_constant",
     "atomic_mass",
     "alpha_fraction",
+    "is_radioactive",
     "DecayData",
+    "default_decay_data",
+    "from_openmc_material",
+    "from_depletion_results",
     "normalise",
     "NuclideNameError",
     "UnknownNuclideError",
+    "UnknownLimitSetError",
     "InsufficientDataError",
     "__version__",
 ]

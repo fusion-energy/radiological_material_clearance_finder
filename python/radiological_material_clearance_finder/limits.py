@@ -12,6 +12,20 @@ table, and both are named explicitly rather than worked around:
   anything with a half-life under five years takes a 700 Ci/m3 limit), named in
   `DYNAMIC_RULES`.
 """
-from ._core import DYNAMIC_RULES, LimitSet, get_limit_set, limit_sets, register_limit_set
+from ._core import (
+    DYNAMIC_RULES,
+    LimitSet,
+    UnknownLimitSetError,
+    get_limit_set,
+    limit_sets,
+    register_limit_set,
+)
 
-__all__ = ["LimitSet", "limit_sets", "get_limit_set", "register_limit_set", "DYNAMIC_RULES"]
+__all__ = [
+    "LimitSet",
+    "limit_sets",
+    "get_limit_set",
+    "register_limit_set",
+    "UnknownLimitSetError",
+    "DYNAMIC_RULES",
+]

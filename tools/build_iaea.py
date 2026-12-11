@@ -64,9 +64,14 @@ _COLUMN_SPLIT = 51
 _NUCLIDE_AT_START = re.compile(r"^([A-Z][a-z]?-\d{1,3}(?:[mn]\d?)?)\s+(.*)$")
 
 # A nuclide followed by its value. The trailing [a-d] is a footnote marker, not
-# part of the name, and is never a metastable state, which is m or n.
+# part of the name, and is never a metastable state, which is m or n. The table
+# prints thousands with a space, and a value printed without one has to be read
+# whole: with nothing to stop it after three digits, "1000" matched as 100. The
+# guards on either side keep a match from starting inside a longer word or
+# ending inside a longer number.
 _PAIR = re.compile(
-    r"([A-Z][a-z]?-\d{1,3}(?:[mn]\d?)?)([a-d])?\s+(\d{1,3}(?:\s\d{3})*(?:\.\d+)?)"
+    r"(?<![A-Za-z])([A-Z][a-z]?-\d{1,3}(?:[mn]\d?)?)([a-d])?\s+"
+    r"((?:\d{1,3}(?:\s\d{3})+|\d+)(?:\.\d+)?)(?!\d)"
 )
 
 
@@ -259,9 +264,12 @@ def cross_check(limits: dict[str, float]) -> str:
     for name, (ours, theirs) in list(differing.items())[:10]:
         print(f"    {name}: IAEA {ours}, EU {theirs}")
     if differing:
-        return (
-            f"Differs from EU_BSS_clearance for {len(differing)} of {len(shared)} "
-            f"shared nuclides."
+        # The directive adopts these values, so a difference is a misread table
+        # on one side or the other and not something to ship with a note.
+        raise SystemExit(
+            f"IAEA Table I.2 differs from EU_BSS_clearance for {len(differing)} of "
+            f"{len(shared)} shared nuclides: {dict(sorted(differing.items()))}. Find "
+            f"which table was misread before building either."
         )
     return (
         f"Verified identical to EU_BSS_clearance for all {len(shared)} nuclides in "

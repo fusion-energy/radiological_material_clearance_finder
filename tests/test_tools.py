@@ -67,6 +67,32 @@ def tool():
         sys.path.remove(str(TOOLS))
 
 
+def test_the_iaea_value_pattern_reads_a_number_whole(tool):
+    """With nothing to end it, "1000" matched as 100 and the last digit was lost."""
+    pair = tool("build_iaea")._PAIR
+    read = lambda line: [(name, value) for name, _note, value in pair.findall(line)]
+    assert read("Fe-55   1000") == [("Fe-55", "1000")]
+    assert read("Fe-55   1 000") == [("Fe-55", "1 000")]
+    assert read("Fe-55   10 000    Co-60b   0.1") == [("Fe-55", "10 000"), ("Co-60", "0.1")]
+    assert read("Tc-99m  100   Sr-90  1") == [("Tc-99m", "100"), ("Sr-90", "1")]
+    assert read("I-129  0.01") == [("I-129", "0.01")]
+    # A name is not found in the tail of a longer word.
+    assert read("XFe-55   1000") == []
+
+
+def test_the_iaea_cross_check_stops_the_build_on_a_difference(tool, tmp_path, monkeypatch, capsys):
+    """A sentence in the notes of a table that still shipped was all it did."""
+    iaea = tool("build_iaea")
+    (tmp_path / "eu_bss.json").write_text(json.dumps(
+        {"sets": [{"name": "EU_BSS_clearance", "limits": {"Co60": 0.1, "Fe55": 1000.0}}]}
+    ))
+    monkeypatch.setattr(iaea, "DATA", tmp_path)
+    assert "Verified identical" in iaea.cross_check({"Co60": 0.1, "Fe55": 1000.0, "H3": 100.0})
+    with pytest.raises(SystemExit, match="differs from EU_BSS_clearance for 1 of 2"):
+        iaea.cross_check({"Co60": 0.1, "Fe55": 100.0})
+    capsys.readouterr()
+
+
 LIVECHART_HEADER = (
     "z,n,symbol,abundance,half_life,operator_hl,half_life_sec,"
     "decay_1,decay_1_%,decay_2,decay_2_%,decay_3,decay_3_%"

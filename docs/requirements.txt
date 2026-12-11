@@ -8,6 +8,6 @@
 # This toolchain needs Python 3.10 or newer, because mkdocstrings 1.0 and
 # mkdocstrings-python 2.0 dropped 3.9. That is also the package's own floor.
 mkdocs==1.6.1
-mkdocs-material==9.7.7
+mkdocs-material==9.8.2
 mkdocstrings==1.0.8
-mkdocstrings-python==2.0.8
+mkdocstrings-python==2.0.11

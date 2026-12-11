@@ -11,8 +11,10 @@ readme = "README.md"
 keywords = ["radiological", "clearance", "waste", "neutronics", "activation"]
 categories = ["science"]
 # The regulatory tables are compiled into the library with include_str!, so
-# they have to travel with the crate.
-include = ["src/**/*.rs", "data/**/*.json", "tests/**/*.rs", "README.md"]
+# they have to travel with the crate. So does the licence text, which MIT
+# requires every copy to carry: LICENSE here is a copy of the one at the
+# repository root, because cargo only packages files inside the crate directory.
+include = ["src/**/*.rs", "data/**/*.json", "tests/**/*.rs", "README.md", "LICENSE"]
 
 [lib]
 name = "radiological_material_clearance_finder"

@@ -6,7 +6,8 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-rust-version.workspace = true
+# Not the workspace's 1.74, which is the core crate's: pyo3 0.30 needs 1.85.
+rust-version = "1.85"
 # Ships as the wheel, not as a crate. Rust users depend on the core crate.
 publish = false
 

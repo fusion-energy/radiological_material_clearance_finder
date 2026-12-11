@@ -23,11 +23,14 @@ pub const UK_LLW_ALPHA_BQ_PER_G: f64 = 4.0e3;
 pub const UK_LLW_BETA_GAMMA_BQ_PER_G: f64 = 12.0e3;
 /// High volume VLLW upper bound on total activity, from 4 MBq/te.
 pub const UK_HIGH_VOLUME_VLLW_BQ_PER_G: f64 = 4.0;
-/// High volume VLLW upper bound on tritium and carbon-14 together, from
-/// 40 MBq/te. The 2007 policy gives them a shared allowance in both the low
-/// volume and the high volume categories, so they are summed rather than
-/// tritium being singled out.
-pub const UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G: f64 = 40.0;
+/// High volume VLLW upper bound on tritium, from 40 MBq/te.
+///
+/// The allowance is tritium's alone. The 2007 policy gives carbon-14 and
+/// tritium a limit "taken together" only in the low volume category; for high
+/// volume VLLW it reads "For waste containing hydrogen-3 (tritium), the
+/// concentration limit for tritium is 40MBq/te", so carbon-14 counts towards
+/// the 4 MBq/te total like any other nuclide.
+pub const UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G: f64 = 40.0;
 
 /// A near-surface disposal class under 10 CFR 61.55.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -142,7 +145,10 @@ pub fn nrc_waste_class(material: &Material, metal: bool) -> Result<NrcWasteClass
 /// Activity from alpha emission, weighted by each nuclide's alpha branch.
 ///
 /// Bi-212 branches 35.94 percent alpha, so it contributes that share of its
-/// activity here and the rest to [`beta_gamma_activity`].
+/// activity here and the rest to [`beta_gamma_activity`]. A nuclide whose alpha
+/// branch is not tabulated, which only a custom decay table can introduce,
+/// contributes nothing here and everything there, so the two still sum to the
+/// total. [`uk_waste_category`] does not rely on that split for such a nuclide.
 pub fn alpha_activity(material: &Material, units: ActivityUnit) -> Result<f64> {
     let data = material.decay_data();
     Ok(crate::total(
@@ -197,13 +203,14 @@ impl fmt::Display for UkCategory {
 pub struct UkWasteCategory {
     /// The category.
     pub category: UkCategory,
-    /// Alpha activity in Bq/g.
+    /// Alpha activity in Bq/g. Includes in full any nuclide whose alpha branch
+    /// is not tabulated, as does `beta_gamma`, so with such a nuclide the two
+    /// sum to more than `total`.
     pub alpha: f64,
     /// Beta and gamma activity in Bq/g.
     pub beta_gamma: f64,
-    /// Tritium plus carbon-14 activity in Bq/g, which share their own VLLW
-    /// allowance.
-    pub tritium_and_c14: f64,
+    /// Tritium activity in Bq/g, which has its own high volume VLLW limit.
+    pub tritium: f64,
     /// Total activity in Bq/g.
     pub total: f64,
     /// Why this category and not the one below it.
@@ -222,7 +229,7 @@ impl fmt::Display for UkWasteCategory {
 /// Radioactive Waste in the United Kingdom* (Defra and the Devolved
 /// Administrations, 2007), which defines LLW as not exceeding 4 GBq/te alpha or
 /// 12 GBq/te beta and gamma, and high volume VLLW as not exceeding 4 MBq/te
-/// total activity, with tritium allowed to 40 MBq/te.
+/// total activity, with tritium, and only tritium, allowed to 40 MBq/te.
 ///
 /// Two limits of this classification are worth stating rather than hiding. The
 /// low volume VLLW category ("dustbin disposal") is defined per 0.1 cubic metre
@@ -233,20 +240,37 @@ impl fmt::Display for UkWasteCategory {
 pub fn uk_waste_category(material: &Material) -> Result<UkWasteCategory> {
     let per_nuclide = material.activities(ActivityUnit::BqPerG)?;
     let data = material.decay_data();
-    let alpha = crate::total(
-        per_nuclide
-            .iter()
-            .map(|(n, v)| v * data.alpha_fraction_canonical(n)),
-    );
-    let beta_gamma = crate::total(
-        per_nuclide
-            .iter()
-            .map(|(n, v)| v * (1.0 - data.alpha_fraction_canonical(n))),
-    );
-    let tritium_and_c14 = per_nuclide.get("H3").copied().unwrap_or(0.0)
-        + per_nuclide.get("C14").copied().unwrap_or(0.0);
+    // A nuclide with no tabulated alpha branch cannot be split, and calling it
+    // a beta emitter tests an alpha emitter against the limit three times more
+    // lenient. It is counted in full on both sides, the conservative bound,
+    // and named in the reason. The vendored table covers every nuclide with a
+    // vendored half-life, so this only arises with a custom decay table.
+    let unknown: Vec<&String> = per_nuclide
+        .iter()
+        .filter(|(n, v)| **v > 0.0 && !data.alpha_fraction_known_canonical(n))
+        .map(|(n, _)| n)
+        .collect();
+    let share = |n: &String, alpha_side: bool| {
+        if unknown.contains(&n) {
+            1.0
+        } else if alpha_side {
+            data.alpha_fraction_canonical(n)
+        } else {
+            1.0 - data.alpha_fraction_canonical(n)
+        }
+    };
+    let alpha = crate::total(per_nuclide.iter().map(|(n, v)| v * share(n, true)));
+    let beta_gamma = crate::total(per_nuclide.iter().map(|(n, v)| v * share(n, false)));
+    let tritium = per_nuclide.get("H3").copied().unwrap_or(0.0);
     let total = crate::total(per_nuclide.values());
-    let remainder = total - tritium_and_c14;
+    // Summed over the other nuclides rather than taken as total minus tritium,
+    // which loses the remainder to rounding when tritium dominates.
+    let remainder = crate::total(
+        per_nuclide
+            .iter()
+            .filter(|(n, _)| n.as_str() != "H3")
+            .map(|(_, v)| v),
+    );
 
     let (category, reason) = if alpha > UK_LLW_ALPHA_BQ_PER_G {
         (
@@ -270,38 +294,51 @@ pub fn uk_waste_category(material: &Material) -> Result<UkWasteCategory> {
         (
             UkCategory::Llw,
             format!(
-                "total activity {} Bq/g excluding tritium and carbon-14 exceeds the high \
-                 volume VLLW limit of {} Bq/g (4 MBq/te), and it is within both LLW limits",
+                "total activity {} Bq/g excluding tritium exceeds the high volume VLLW \
+                 limit of {} Bq/g (4 MBq/te), and it is within both LLW limits",
                 g(remainder, 3),
                 g(UK_HIGH_VOLUME_VLLW_BQ_PER_G, 6)
             ),
         )
-    } else if tritium_and_c14 > UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G {
+    } else if tritium > UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G {
         (
             UkCategory::Llw,
             format!(
-                "tritium and carbon-14 activity {} Bq/g exceeds their shared high volume \
-                 VLLW allowance of {} Bq/g (40 MBq/te)",
-                g(tritium_and_c14, 3),
-                g(UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G, 6)
+                "tritium activity {} Bq/g exceeds the high volume VLLW limit for \
+                 tritium of {} Bq/g (40 MBq/te)",
+                g(tritium, 3),
+                g(UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G, 6)
             ),
         )
     } else {
         (
             UkCategory::Vllw,
             format!(
-                "total activity {} Bq/g excluding tritium and carbon-14 is within the high \
-                 volume VLLW limit of {} Bq/g (4 MBq/te)",
+                "total activity {} Bq/g excluding tritium is within the high volume \
+                 VLLW limit of {} Bq/g (4 MBq/te)",
                 g(remainder, 3),
                 g(UK_HIGH_VOLUME_VLLW_BQ_PER_G, 6)
             ),
+        )
+    };
+    let reason = if unknown.is_empty() {
+        reason
+    } else {
+        format!(
+            "{reason}. The alpha branch of {} is not tabulated, so its activity is counted \
+             in full as alpha and again as beta and gamma",
+            unknown
+                .iter()
+                .map(|n| n.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         )
     };
     Ok(UkWasteCategory {
         category,
         alpha,
         beta_gamma,
-        tritium_and_c14,
+        tritium,
         total,
         reason,
     })

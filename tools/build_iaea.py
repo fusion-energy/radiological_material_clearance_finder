@@ -25,19 +25,36 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from _tables import check_regulatory  # noqa: E402
+from _series import series_members  # noqa: E402
+from _tables import (  # noqa: E402
+    Skipped,
+    check_isomer_states,
+    check_regulatory,
+    read_nuclide,
+    retrieved_date,
+)
+from _tables import fetch as fetch_text  # noqa: E402
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 URL = "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1578_web-57265295.pdf"
 DATA = Path(__file__).resolve().parents[1] / "crates" / "radiological-material-clearance-finder" / "data" / "limits"
 
+LIVECHART_URL = "https://nds.iaea.org/relnsd/v1/data?fields=ground_states&nuclides=all"
+
 TABLE_HEADING = "TABLE I.2. LEVELS FOR EXEMPTION OF BULK AMOUNTS OF"
 NEXT_HEADING = "TABLE I.3."
+NATURAL_HEADING = "TABLE I.3. LEVELS FOR CLEARANCE OF MATERIAL"
+#: The heads of the two chains Table I.3 names, "the uranium decay chain" and
+#: "the thorium decay chain".
+NATURAL_SERIES = ("U238", "Th232")
+#: The values Table I.3 gives, which the parse must reproduce. Held here so a
+#: misread fails loudly, not so that they can stand in for the source.
+EXPECTED_NATURAL = {"K40": 10.0, "chain": 1.0}
+
+SKIPPED = Skipped("IAEA GSR Part 3 Table I.2")
 PROGENY_HEADING = "Parent radionuclides, and their progeny"
 
 #: The progeny footnote is laid out as two independent column pairs. This is the
@@ -85,7 +102,7 @@ def parse_table(text: str) -> dict[str, float]:
     for line in section.splitlines():
         for name_text, _footnote, value_text in _PAIR.findall(line):
             try:
-                name, _marker = nuc.parse_regulatory(name_text)
+                name, _marker = read_nuclide(name_text, SKIPPED)
             except nuc.NuclideNameError:
                 continue
             value = float(value_text.replace(" ", ""))
@@ -96,6 +113,51 @@ def parse_table(text: str) -> dict[str, float]:
                 )
             limits[name] = value
     check_regulatory(limits, "IAEA GSR Part 3 Table I.2")
+    return limits
+
+
+def parse_natural(text: str, livechart: str) -> dict[str, float]:
+    """Read Table I.3 and expand it into a limit per nuclide.
+
+    Table I.3 gives clearance levels for radionuclides of natural origin: 10
+    Bq/g for K-40 and 1 Bq/g for "each radionuclide in the uranium decay chain
+    or the thorium decay chain". Without it the set has no limit for U-238,
+    Th-232, Ra-226 or K-40, so a material of natural uranium matches nothing,
+    scores zero and reads as clearable.
+
+    The chain row is prose, split over two lines with its value between them, so
+    the value is taken as the only number between the K-40 row and the end of
+    the table. The membership of each chain is walked from the IAEA decay mode
+    table, as the EU builder does for the same wording in the directive.
+    """
+    start = text.find(NATURAL_HEADING)
+    if start < 0:
+        raise SystemExit("Table I.3 heading not found in the extracted text")
+    section = text[start : start + 1500]
+    potassium = re.search(r"^\s*K-40\s+(\d+(?:\.\d+)?)\s*$", section, re.M)
+    chain = re.search(
+        r"uranium decay chain or\s*\n\s*(\d+(?:\.\d+)?)\s*\n\s*the thorium decay chain",
+        section,
+    )
+    if not potassium or not chain:
+        raise SystemExit(
+            "Table I.3 no longer reads as a K-40 row followed by one value for the "
+            "uranium and thorium decay chains, so its layout has changed"
+        )
+    found = {"K40": float(potassium.group(1)), "chain": float(chain.group(1))}
+    if found != EXPECTED_NATURAL:
+        raise SystemExit(
+            f"Table I.3 was read as {found}, but this script was written against "
+            f"{EXPECTED_NATURAL}. Check the source before changing the expected values."
+        )
+
+    limits = {"K40": found["K40"]}
+    for head in NATURAL_SERIES:
+        members = series_members(livechart, head)
+        if len(members) < 8:
+            raise SystemExit(f"only {len(members)} members derived for the {head} chain")
+        for member in members:
+            limits[member] = found["chain"]
     return limits
 
 
@@ -125,7 +187,7 @@ def parse_progeny(text: str) -> dict[str, list[str]]:
             match = _NUCLIDE_AT_START.match(stripped)
             if match and _looks_like_nuclide_list(match.group(2)):
                 try:
-                    parent, _ = nuc.parse_regulatory(match.group(1))
+                    parent, _ = read_nuclide(match.group(1), SKIPPED)
                 except nuc.NuclideNameError:
                     continue
                 current[column] = parent
@@ -162,7 +224,7 @@ def _extend(target: list[str], fragment: str) -> None:
         if not piece:
             continue
         try:
-            child, _ = nuc.parse_regulatory(piece)
+            child, _ = read_nuclide(piece, SKIPPED)
         except nuc.NuclideNameError:
             continue
         if child not in target:
@@ -170,12 +232,21 @@ def _extend(target: list[str], fragment: str) -> None:
 
 
 def cross_check(limits: dict[str, float]) -> str:
-    """Compare against the EU BSS set, which holds the same values."""
-    from radiological_material_clearance_finder.limits import get_limit_set
+    """Compare against the EU BSS set, which holds the same values.
 
-    try:
-        european = get_limit_set("EU_BSS_clearance").limits
-    except KeyError:
+    Read from ``eu_bss.json`` in this checkout, which is what ``build_eu_bss.py``
+    last wrote, and not from the installed package, whose copy is whatever was
+    compiled into the wheel and may be older than the table being checked.
+    """
+    path = DATA / "eu_bss.json"
+    if not path.exists():
+        return "EU_BSS_clearance is not built, so no cross-check was possible."
+    european = next(
+        (s["limits"] for s in json.loads(path.read_text())["sets"]
+         if s["name"] == "EU_BSS_clearance"),
+        None,
+    )
+    if european is None:
         return "EU_BSS_clearance is not built, so no cross-check was possible."
     shared = set(limits) & set(european)
     differing = {
@@ -202,7 +273,15 @@ def cross_check(limits: dict[str, float]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cached", type=Path, help="local copy of the PDF")
+    parser.add_argument(
+        "--livechart", type=Path, help="local IAEA Livechart CSV, else downloaded"
+    )
     args = parser.parse_args()
+    livechart = (
+        args.livechart.read_text(errors="replace")
+        if args.livechart
+        else fetch_text(LIVECHART_URL, timeout=180)
+    )
 
     with tempfile.TemporaryDirectory() as workdir:
         pdf = args.cached
@@ -212,32 +291,56 @@ def main() -> None:
         extracted = to_text(pdf)
         limits = parse_table(extracted)
         progeny = parse_progeny(extracted)
+        natural = parse_natural(extracted, livechart)
 
     if len(limits) < 200:
         raise SystemExit(f"only {len(limits)} nuclides parsed, expected around 257")
 
+    # Compared before Table I.3 is merged in, so the agreement reported is
+    # between the two published per-nuclide tables and not between two runs of
+    # the same expansion.
     agreement = cross_check(limits)
+    # A Table I.2 row is more specific than a whole-chain value, so it wins.
+    added = sorted(set(natural) - set(limits))
+    for name, value in natural.items():
+        limits.setdefault(name, value)
+    for required in ("U238", "Th232", "Ra226", "Pb210", "Po210", "K40"):
+        if required not in limits:
+            raise SystemExit(f"{required} is missing after expanding Table I.3")
     sets = [
         {
             "name": "IAEA_GSR3_clearance",
-            "label": "IAEA clearance of solid material, artificial radionuclides",
+            "label": "IAEA clearance of solid material",
             "jurisdiction": "IAEA",
             "units": "Bq/g",
             "limits": limits,
             "secular_equilibrium": progeny,
             "threshold": 1.0,
-            "source": "IAEA GSR Part 3 (2014), Schedule I, Table I.2",
+            "source": "IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3",
             "url": URL,
-            "retrieved": date.today().isoformat(),
+            "retrieved": retrieved_date(
+                DATA / "iaea.json", "IAEA_GSR3_clearance", downloaded=args.cached is None
+            ),
             "notes": (
                 "Levels for exemption of bulk amounts of solid material without "
                 "further consideration, and for clearance of solid material without "
                 "further consideration. Extracted from the IAEA PDF, which is the "
                 "only form published. IAEA RS-G-1.7 carried an earlier form of these "
                 "values and has been superseded by GSG-17 and GSG-18. " + agreement
+                + " Table I.3 gives radionuclides of natural origin 10 Bq/g for K-40 "
+                "and 1 Bq/g for each radionuclide in the uranium or the thorium decay "
+                "chain, which is expanded across the members of the U-238 and Th-232 "
+                "series, walked from the IAEA decay mode table, with Pa-234m as the "
+                "only isomer. A Table I.2 row wins where a nuclide has both. The row "
+                "printed as Nb-98 is keyed to Nb98_m1, the 51 minute state that name "
+                "meant when the list was drawn up."
             ),
         }
     ]
+    SKIPPED.report()
+    check_isomer_states(limits, "IAEA_GSR3_clearance")
+    print(f"  Table I.3 added {len(added)} natural nuclides: {added}")
+
     payload = {"_generated_by": "tools/build_iaea.py", "_url": URL, "sets": sets}
     (DATA / "iaea.json").write_text(json.dumps(payload, indent=1) + "\n")
     print(f"IAEA_GSR3_clearance  {len(limits)} limits, {len(progeny)} progeny parents")

@@ -19,7 +19,7 @@ use std::fmt;
 use crate::decay::DecayData;
 use crate::error::{Error, Result};
 use crate::fmt::g;
-use crate::limits::{get_limit_set, limit_sets, DynamicRule, LimitSet};
+use crate::limits::{get_limit_set, limit_sets, DynamicRule, Emission, GrossLimit, LimitSet};
 use crate::material::{ActivityUnit, Material};
 
 /// How far below its parent a daughter may sit and still count as being in
@@ -90,7 +90,9 @@ pub struct ClearanceResult {
     /// secular equilibrium adjustment.
     pub limits_used: Vec<(String, f64)>,
     /// Nuclides that took the set's catch-all limit because the table does not
-    /// list them, sorted.
+    /// list them, sorted. For a set of gross limits split by emission, the
+    /// nuclides whose alpha branch is not tabulated, which were counted in full
+    /// against both the alpha and the beta and gamma limit.
     pub defaulted: Vec<String>,
     /// Nuclide to the reason its activity was left out, which is always that a
     /// parent's limit already accounts for it in full.
@@ -664,6 +666,13 @@ fn largest_first(map: impl IntoIterator<Item = (String, f64)>) -> Vec<(String, f
 /// counted activity over the limit, and the limit reported for it is the gross
 /// limit divided by the share counted, so activity over limit still gives the
 /// contribution. A nuclide no gross limit counts is uncovered.
+///
+/// A nuclide whose alpha branch is not tabulated cannot be split between an
+/// alpha limit and a beta and gamma limit. Treating it as a beta emitter, which
+/// is what a missing entry used to mean, tests an alpha emitter against the
+/// limit that is three times more lenient. So it is counted in full against
+/// every limit that would count any share of it, which is the conservative
+/// bound, and is named in `defaulted` so the result says so.
 fn gross_clearance_index(
     material: &Material,
     limit_set: &LimitSet,
@@ -675,6 +684,25 @@ fn gross_clearance_index(
         .filter(|(_, &a)| a > 0.0)
         .map(|(n, &a)| (n, a, data.alpha_fraction_canonical(n)))
         .collect();
+    let splits_by_emission = limit_set
+        .gross_limits()
+        .values()
+        .any(|gross| gross.emission != Emission::All);
+    let unknown: Vec<String> = present
+        .iter()
+        .filter(|&&(n, _, _)| splits_by_emission && !data.alpha_fraction_known_canonical(n))
+        .map(|&(n, _, _)| n.clone())
+        .collect();
+    // The share of a nuclide's activity a limit counts. With no tabulated
+    // alpha branch it is the larger of the shares a pure alpha and a pure beta
+    // emitter would have, which is all of it wherever the limit counts it.
+    let weight = |gross: &GrossLimit, n: &String, alpha: f64| {
+        if unknown.contains(n) {
+            gross.weight(n, 0.0).max(gross.weight(n, 1.0))
+        } else {
+            gross.weight(n, alpha)
+        }
+    };
 
     type Pairs = Vec<(String, f64)>;
     let mut groups: Vec<(&String, f64, Pairs, Pairs)> = limit_set
@@ -684,7 +712,7 @@ fn gross_clearance_index(
             let (ratios, used) = present
                 .iter()
                 .filter_map(|&(n, a, alpha)| {
-                    let w = gross.weight(n, alpha);
+                    let w = weight(gross, n, alpha);
                     (w > 0.0).then(|| {
                         (
                             (n.clone(), a * w / gross.limit),
@@ -710,7 +738,7 @@ fn gross_clearance_index(
             limit_set
                 .gross_limits()
                 .values()
-                .all(|gross| gross.weight(n, alpha) <= 0.0)
+                .all(|gross| weight(gross, n, alpha) <= 0.0)
         })
         .map(|&(n, a, _)| (n.clone(), a));
     let gross = groups.iter().map(|g| (g.0.clone(), g.1)).collect();
@@ -726,7 +754,7 @@ fn gross_clearance_index(
         units: limit_set.units(),
         by_nuclide,
         limits_used,
-        defaulted: Vec::new(),
+        defaulted: unknown.clone(),
         excluded: Vec::new(),
         credited: Vec::new(),
         uncovered: largest_first(uncovered),

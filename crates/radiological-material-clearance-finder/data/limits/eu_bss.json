@@ -82,7 +82,7 @@
     "Nb94": 0.1,
     "Nb95": 1.0,
     "Nb97": 10.0,
-    "Nb98": 10.0,
+    "Nb98_m1": 10.0,
     "Mo90": 10.0,
     "Mo93": 10.0,
     "Mo99": 10.0,
@@ -268,7 +268,6 @@
     "K40": 10.0,
     "At218": 1.0,
     "Bi210": 1.0,
-    "Bi210_m1": 1.0,
     "Bi214": 1.0,
     "Pa234": 1.0,
     "Pa234_m1": 1.0,
@@ -287,11 +286,8 @@
     "U238": 1.0,
     "Ac228": 1.0,
     "Bi212": 1.0,
-    "Bi212_m1": 1.0,
-    "Bi212_m2": 1.0,
     "Pb212": 1.0,
     "Po212": 1.0,
-    "Po212_m1": 1.0,
     "Po216": 1.0,
     "Ra224": 1.0,
     "Ra228": 1.0,
@@ -422,10 +418,10 @@
     ]
    },
    "threshold": 1.0,
-   "source": "Council Directive 2013/59/Euratom, Annex VII Table A Part 1",
+   "source": "Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2",
    "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02013L0059-20140117",
-   "retrieved": "2026-09-10",
-   "notes": "Values are given in the directive as kBq/kg, which is numerically identical to Bq/g, and are the same values as IAEA GSR Part 3 (2014) Schedule I Table I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule 7 Part 1 transcribes them and agrees for 255 of the 257, differing only for Na-24 (0.1 against 1) and Pt-197 (10 against 1000). UK EPR 2016 Schedule 23 Table 2 is a separate derivation from a 10 microsievert per year dose criterion via Euratom RP 122, is generally ten times stricter, and is not expected to match. IAEA RS-G-1.7, which carried an earlier form of these values, has been superseded by GSG-17 and GSG-18. Table A Part 2 gives one value for a whole natural series rather than per nuclide, so the U-238 and Th-232 series values of 1 Bq/g are expanded across their members, walked from the IAEA decay mode table. Where a nuclide also has an explicit Part 1 row, that row wins. Potassium-40 is listed on its own at 10 Bq/g."
+   "retrieved": "2026-12-11",
+   "notes": "Values are given in the directive as kBq/kg, which is numerically identical to Bq/g, and are the same values as IAEA GSR Part 3 (2014) Schedule I Table I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule 7 Part 1 transcribes them and agrees for all but a handful, which tests/test_data_integrity.py lists. UK EPR 2016 Schedule 23 Table 2 is a separate derivation from a 10 microsievert per year dose criterion via Euratom RP 122 and is not expected to match. IAEA RS-G-1.7, which carried an earlier form of these values, has been superseded by GSG-17 and GSG-18. Table A Part 2 gives one value for a whole natural series rather than per nuclide, so the U-238 and Th-232 series values of 1 Bq/g are expanded across their members, walked from the IAEA decay mode table. The only isomer counted as a member is Pa-234m, which Th-234 decays to and which the UK and German progeny tables name; other isomers of members, such as Bi-210m, are given no value by the directive and have none here. Where a nuclide also has an explicit Part 1 row, that row wins. Potassium-40 is listed on its own at 10 Bq/g. The row the directive prints as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up; the name now denotes a 2.86 second ground state."
   }
  ]
 }

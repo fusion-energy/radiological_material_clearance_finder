@@ -10,12 +10,11 @@ all and are computed directly.
 The UK thresholds are stated per tonne in the 2007 policy and held here in
 Bq/g: `UK_LLW_ALPHA_BQ_PER_G` (4 GBq/te), `UK_LLW_BETA_GAMMA_BQ_PER_G`
 (12 GBq/te), `UK_HIGH_VOLUME_VLLW_BQ_PER_G` (4 MBq/te) and
-`UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G` (40 MBq/te, a shared allowance
-for tritium and carbon-14).
+`UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G` (40 MBq/te, for tritium alone).
 """
 from ._core import (
     UK_HIGH_VOLUME_VLLW_BQ_PER_G,
-    UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G,
+    UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G,
     UK_LLW_ALPHA_BQ_PER_G,
     UK_LLW_BETA_GAMMA_BQ_PER_G,
     UKWasteCategory,
@@ -34,5 +33,5 @@ __all__ = [
     "UK_LLW_ALPHA_BQ_PER_G",
     "UK_LLW_BETA_GAMMA_BQ_PER_G",
     "UK_HIGH_VOLUME_VLLW_BQ_PER_G",
-    "UK_HIGH_VOLUME_VLLW_TRITIUM_AND_C14_BQ_PER_G",
+    "UK_HIGH_VOLUME_VLLW_TRITIUM_BQ_PER_G",
 ]

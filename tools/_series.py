@@ -15,11 +15,8 @@ from __future__ import annotations
 
 import csv
 import io
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
+from radiological_material_clearance_finder import nuclide as nuc
 
 #: How each decay mode changes (proton number, neutron number).
 _TRANSITIONS = {
@@ -45,6 +42,18 @@ def _load(text: str) -> dict[tuple[int, int], dict]:
             continue
         table[key] = row
     return table
+
+
+#: Isomers that belong to a natural series, by series head.
+#:
+#: The Livechart ground state table carries no isomers and records which
+#: nuclide a decay produces but not which level of it, so the walk below cannot
+#: find these. Th-234 decays almost entirely to Pa-234m and not to the Pa-234
+#: ground state, and every regulation here that tabulates the progeny of U-238
+#: (EPR 2016 Schedule 23 Table 3, IRR 2017 Schedule 7, StrlSchV Anlage 4
+#: Tabelle 2) names Pa-234m among them. That is the only isomer any of them
+#: names in either series.
+SERIES_ISOMERS = {"U238": ("Pa234_m1",), "Th232": ()}
 
 
 def series_members(text: str, head: str) -> list[str]:
@@ -109,29 +118,19 @@ def series_members(text: str, head: str) -> list[str]:
                 pass
             stack.append((key[0] + shift[0], key[1] + shift[1]))
 
-    # The Livechart ground state table carries no isomers, but a series can run
-    # through one: Th-234 decays overwhelmingly to Pa-234m rather than to the
-    # Pa-234 ground state, and the regulations list Pa-234m as a progeny in
-    # their own tables. So isomers of members are included.
-    #
-    # This is deliberately over-inclusive. The source records which nuclide a
-    # decay produces but not which level of it, so there is no way from this
-    # data to tell that Pb-210 populates the Bi-210 ground state rather than
-    # Bi-210m. Isomers such as Bi-210m, Bi-212m and Po-212m are therefore
-    # included without positive evidence that the chain feeds them.
-    #
-    # The direction of that error is the safe one. Including an isomer applies
-    # the series limit to it; excluding it would leave it with no limit at all
-    # in a set that has no catch-all, so it would carry activity that the index
-    # ignores. Over-inclusion is stricter, under-inclusion is a silent gap.
-    from radiological_material_clearance_finder.decay import default_decay_data
-
-    data = default_decay_data()
-    for name in sorted(members):
-        for level in (1, 2):
-            isomer = f"{name}_m{level}"
-            if data.knows(isomer) and data.half_life(isomer) is not None:
-                members.add(isomer)
+    # Isomers come from SERIES_ISOMERS and from nowhere else. An earlier
+    # version added every isomer of every member that the installed package
+    # knew, which gave Bi-210m, Bi-212m and Po-212m a 1 Bq/g limit that no
+    # regulation states. Bi-210m is a 3 million year alpha emitter made by
+    # activating bismuth and lead, not a member of a natural series, and the
+    # German table gives it 0.1 Bq/g. A value the source does not give is not a
+    # limit, so those are left without one and are reported as uncovered. It
+    # also made the output depend on whichever wheel was installed.
+    for isomer in SERIES_ISOMERS.get(head, ()):
+        if isomer.split("_m")[0] not in members:
+            raise ValueError(f"{isomer} is listed for the {head} series but its "
+                             f"ground state was not reached by the walk")
+        members.add(isomer)
     return sorted(members)
 
 

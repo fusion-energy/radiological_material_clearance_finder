@@ -25,14 +25,21 @@ import argparse
 import json
 import re
 import sys
-import urllib.request
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from _tables import fetch as _fetch  # noqa: E402
-from _tables import check_regulatory, parse_value, rows, tabulars  # noqa: E402
+from _tables import (  # noqa: E402
+    Skipped,
+    check_heading,
+    check_isomer_states,
+    check_regulatory,
+    parse_value,
+    read_nuclide,
+    retrieved_date,
+    rows,
+    tabulars,
+)
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 URL = "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7/data.xml"
@@ -49,6 +56,11 @@ def fetch(url: str) -> str:
     return _fetch(url)
 
 
+#: First cells that read like a nuclide and are deliberately not one: neutron
+#: sources, written as two nuclides joined by a slash.
+SKIPPED = Skipped("IRR17 Schedule 7", known=("/",))
+
+
 def read_name(cell: str) -> tuple[str, str | None, str | None]:
     """Read a nuclide name cell.
 
@@ -59,13 +71,18 @@ def read_name(cell: str) -> tuple[str, str | None, str | None]:
     text = _FOOTNOTE.sub("", cell).strip()
     if "/" in text:
         # Neutron sources such as Pu-239/Be-91 are not a single nuclide.
+        SKIPPED.add(cell)
         raise nuc.NuclideNameError(f"{cell!r} names a source, not a nuclide")
     qualifier = None
     match = _QUALIFIER.match(text)
     if match:
         text = match.group("base")
         qualifier = match.group("qualifier")
-    name, marker = nuc.parse_regulatory(text)
+    try:
+        name, marker = read_nuclide(text)
+    except nuc.NuclideNameError:
+        SKIPPED.add(cell)
+        raise
     key = f"{name}_sec" if marker == "sec" else name
     return key, marker, qualifier
 
@@ -205,6 +222,33 @@ def check_markers_have_progeny(table: list[list[str]], progeny: dict, label: str
         raise ValueError(f"{label}: marked nuclides with no progeny row: {missing[:8]}")
 
 
+def check_layout(tables: list[list[list[str]]]) -> None:
+    """Confirm the four tables and their columns are the ones read by position.
+
+    Schedule 7's tables carry no numbers, so they are taken in document order,
+    and the limit columns by index. Both are checked against the headings, the
+    only thing that ties a position to its meaning: a table or a column inserted
+    upstream would otherwise yield a full, plausible and wrong set.
+    """
+    for position, label in ((0, "IRR17 Part 1"), (2, "IRR17 Part 2")):
+        heading = next(
+            (cells for cells in tables[position][:8]
+             if cells and cells[0].lower().startswith("radionuclide name")),
+            None,
+        )
+        if heading is None:
+            raise SystemExit(
+                f"{label}: no heading row starting 'Radionuclide name' in table "
+                f"{position}. The tables are no longer in the order this script reads."
+            )
+        check_heading(heading, 1, ("concentration", "notification"), label)
+        check_heading(heading, 3, ("concentration", "registration"), label)
+    for position, label in ((1, "IRR17 Part 1 progeny"), (3, "IRR17 Part 2 progeny")):
+        heading = tables[position][0] if tables[position] else []
+        check_heading(heading, 0, ("parent",), label)
+        check_heading(heading, 1, ("progeny",), label)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cached", type=Path)
@@ -215,6 +259,7 @@ def main() -> None:
     if len(tables) < 4:
         raise SystemExit(f"expected at least 4 tables in Schedule 7, found {len(tables)}")
 
+    check_layout(tables)
     part1, part1_progeny, part2, part2_progeny = tables[0], tables[1], tables[2], tables[3]
     progeny1 = parse_progeny(part1_progeny)
     progeny2 = parse_progeny(part2_progeny)
@@ -231,8 +276,12 @@ def main() -> None:
 
     catch_all_notification = find_catch_all(part1, 1)
     catch_all_registration = find_catch_all(part1, 3)
-    if catch_all_notification is None:
-        raise SystemExit("IRR17 Part 1 catch-all not found, which would change every index")
+    if catch_all_notification is None or catch_all_registration is None:
+        raise SystemExit(
+            "IRR17 Part 1 catch-all not found for "
+            + ("notification" if catch_all_notification is None else "registration")
+            + ", which would leave every unlisted nuclide without a limit"
+        )
 
     qualifier_note = (
         " Nuclides whose only row in the regulation carries a chemical form take "
@@ -244,9 +293,12 @@ def main() -> None:
         "jurisdiction": "UK",
         "units": "Bq/g",
         "url": "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7",
-        "retrieved": date.today().isoformat(),
         "threshold": 1.0,
     }
+
+    def retrieved(name: str) -> str:
+        return retrieved_date(DATA / "uk_irr17.json", name, downloaded=args.cached is None)
+
     sets = [
         {
             "name": "UK_IRR17_notification",
@@ -295,6 +347,12 @@ def main() -> None:
             **common,
         },
     ]
+
+    for entry in sets:
+        entry["retrieved"] = retrieved(entry["name"])
+    SKIPPED.report()
+    for entry in sets:
+        check_isomer_states(entry["limits"], entry["name"])
 
     payload = {"_generated_by": "tools/build_uk_irr17.py", "_url": URL, "sets": sets}
     (DATA / "uk_irr17.json").write_text(json.dumps(payload, indent=1) + "\n")

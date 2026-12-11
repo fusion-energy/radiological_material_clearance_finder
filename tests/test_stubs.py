@@ -7,7 +7,9 @@ document something that does not exist.
 
 Module-level functions, constructors and methods are all compared, by parameter
 name, by kind (positional or keyword-only) and by default, so moving a parameter
-or the ``*`` in a signature fails here rather than in a caller's code.
+or the ``*`` in a signature fails here rather than in a caller's code. A class
+is stubbed with an ``__init__`` exactly when it can be constructed, and every
+class, the exceptions included, with the bases it really has.
 """
 import ast
 import inspect
@@ -112,6 +114,23 @@ def _classes():
     ]
 
 
+def _all_classes():
+    return [node for node in TREE.body if isinstance(node, ast.ClassDef)]
+
+
+def _constructible(cls):
+    """Whether the extension gives the class a constructor of its own.
+
+    A pyo3 class with a ``#[new]`` defines ``__new__``. One without inherits
+    ``object``'s and raises ``TypeError: No constructor defined`` when called.
+    """
+    return "__new__" in vars(cls)
+
+
+def _has_init(node):
+    return any(isinstance(m, ast.FunctionDef) and m.name == "__init__" for m in node.body)
+
+
 def test_the_stub_names_exactly_what_the_extension_exports():
     stub, runtime = _stub_names(), _runtime_names()
     assert stub - runtime == set(), "in the stub but not the extension"
@@ -139,6 +158,28 @@ def test_class_members_match(node):
     assert runtime - public == set(), f"{node.name}: in the class but not the stub"
     for name in stubbed - public - {"__init__"}:
         assert name in vars(cls), f"{node.name}.{name} is stubbed but not defined"
+
+
+@pytest.mark.parametrize("node", _classes(), ids=lambda node: node.name)
+def test_a_class_has_a_stubbed_constructor_exactly_when_it_can_be_constructed(node):
+    """test_method_parameters_match only compares an ``__init__`` that is there."""
+    cls = getattr(_core, node.name)
+    if _constructible(cls):
+        assert _has_init(node), f"{node.name} can be constructed but the stub has no __init__"
+    else:
+        assert not _has_init(node), f"{node.name} is stubbed with an __init__ it does not have"
+        with pytest.raises(TypeError):
+            cls()
+
+
+@pytest.mark.parametrize("node", _all_classes(), ids=lambda node: node.name)
+def test_class_bases_match(node):
+    """Above all the exceptions: ``except KeyError`` must catch what the stub says it does."""
+    cls = getattr(_core, node.name)
+    stubbed = [ast.unparse(base) for base in node.bases]
+    actual = [base.__name__ for base in cls.__bases__ if base is not object]
+    assert not node.keywords, f"{node.name}: the stub passes class keywords"
+    assert stubbed == actual, f"{node.name}: bases"
 
 
 @pytest.mark.parametrize("node", _classes(), ids=lambda node: node.name)

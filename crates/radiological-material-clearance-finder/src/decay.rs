@@ -132,6 +132,11 @@ impl DecayData {
         &self.masses
     }
 
+    /// Nuclides a chain file or an override declared stable, by canonical name.
+    pub fn declared_stable(&self) -> &HashSet<String> {
+        &self.stable
+    }
+
     /// Take half-lives from an OpenMC depletion chain XML file.
     ///
     /// Nuclides absent from the chain fall back to the vendored ENDF values,

@@ -422,7 +422,7 @@ def _roundtrips(value):
 
 
 BUILDERS = {
-    "atom_counts": lambda: Material(STEEL, name="steel", density=7.9, volume=12.5),
+    "atom_counts": lambda: Material(STEEL, name="steel", density=7.9),
     "atom_densities": lambda: Material.from_atom_densities(
         {"Fe56": 0.084, "Co-60": 1e-9, "Co60": 1e-9}, volume=2.0, name="d"
     ),

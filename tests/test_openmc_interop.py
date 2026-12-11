@@ -209,3 +209,29 @@ def test_nuclides_without_neutron_data_are_kept():
         series = from_depletion_results(FakeResults(steps), 1)
     for material in series.values():
         assert {"Nb93_m1", "Ag108_m1"} <= set(material.nuclides)
+
+
+def test_cooling_start_accepts_any_integer_index():
+    """An index out of numpy is not an ``int``, but it is an index."""
+    np = pytest.importorskip("numpy")
+    results = depletion()
+    expected = list(from_depletion_results(results, 7, cooling_start=2))
+    assert list(from_depletion_results(results, 7, cooling_start=np.int64(2))) == expected
+
+    class Index:
+        def __index__(self):
+            return 2
+
+    assert list(from_depletion_results(results, 7, cooling_start=Index())) == expected
+
+
+@pytest.mark.parametrize("bad", [True, False, 2.0, "2"])
+def test_cooling_start_rejects_what_is_not_an_index(bad):
+    with pytest.raises(ValueError, match="cooling_start must be an integer index"):
+        from_depletion_results(depletion(), 7, cooling_start=bad)
+
+
+@pytest.mark.parametrize("cooling_start", [None, 0])
+def test_empty_results_are_a_value_error(cooling_start):
+    with pytest.raises(ValueError, match="results are empty"):
+        from_depletion_results(FakeResults([]), 7, cooling_start=cooling_start)

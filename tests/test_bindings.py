@@ -4,7 +4,10 @@ Argument conversion, exception types, equality, copying and pickling: the parts
 a Rust test cannot reach, because they only exist on the Python side.
 """
 import copy
+import errno
 import pickle
+import subprocess
+import sys
 import types
 import warnings
 from collections.abc import Mapping
@@ -581,3 +584,78 @@ def test_the_openmc_entry_points_are_top_level():
 
 def test_version_is_a_string():
     assert isinstance(rmcf.__version__, str) and rmcf.__version__
+
+
+def test_exception_text_does_not_depend_on_the_callers_globals(tmp_path):
+    """A script that rebinds builtins at top level can still print the errors."""
+    script = tmp_path / "shadow.py"
+    script.write_text(
+        "import radiological_material_clearance_finder as rmcf\n"
+        "str = 'x'\n"
+        "len = 3\n"
+        "isinstance = None\n"
+        "KeyError = None\n"
+        "for call in (lambda: rmcf.get_limit_set('nope'), lambda: rmcf.half_life('Fe100')):\n"
+        "    try:\n"
+        "        call()\n"
+        "    except LookupError as error:\n"
+        "        text = format(error)\n"
+        "        assert text and not text.startswith((\"'\", '\"')), text\n"
+        "        print(text)\n"
+        "    else:\n"
+        "        raise SystemExit('no error raised')\n"
+    )
+    done = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert len(done.stdout.splitlines()) >= 2
+
+
+def test_len_counts_per_gram_limits_as_the_repr_does():
+    nrc = get_limit_set("NRC_long")
+    assert nrc.limits_per_gram
+    assert len(nrc) == len(set(nrc.limits) | set(nrc.limits_per_gram))
+    assert f"{len(nrc)} nuclides" in repr(nrc)
+    assert bool(nrc) is True
+
+
+def test_a_missing_chain_file_is_file_not_found(tmp_path):
+    missing = tmp_path / "no_such_chain.xml"
+    with pytest.raises(FileNotFoundError) as caught:
+        DecayData.from_chain_xml(missing)
+    assert caught.value.errno == errno.ENOENT
+    assert caught.value.filename == str(missing)
+    # A directory is another OSError subclass, picked from the errno.
+    with pytest.raises(OSError) as caught:
+        DecayData.from_chain_xml(tmp_path)
+    assert caught.value.errno is not None
+    # Unreadable content is still the documented ValueError.
+    garbage = tmp_path / "garbage.xml"
+    garbage.write_bytes(b"\xff\xfe\x00not text")
+    with pytest.raises(ValueError):
+        DecayData.from_chain_xml(garbage)
+
+
+def test_nothing_to_assess_is_an_error_for_many_sets_as_it_is_for_one():
+    for material in (Material.from_specific_activities({}), Material({"Fe56": 0.0})):
+        with pytest.raises(rmcf.InsufficientDataError):
+            clearance_index(material, "IAEA_GSR3_clearance")
+        with pytest.raises(rmcf.InsufficientDataError):
+            clearance_indices(material)
+        with pytest.raises(rmcf.InsufficientDataError):
+            clearable_routes(material)
+    # A set needing a density the material lacks is still only skipped.
+    no_density = Material.from_specific_activities({"Co60": 0.001})
+    assert list(clearance_indices(no_density, ["IAEA_GSR3_clearance", "NRC_long"])) == [
+        "IAEA_GSR3_clearance"
+    ]
+
+
+def test_a_zero_amount_entry_does_not_change_the_scope_test():
+    short = {"Fe56": 1e22, "N16": 1e3}
+    assert clearance_index(Material(short), "UK_EPR16_out_of_scope").out_of_scope
+    listed = Material({**short, "Co60": 0.0})
+    assert clearance_index(listed, "UK_EPR16_out_of_scope").out_of_scope
+    absent = Material({"Fe56": 1e22, "N16": 0.0})
+    assert not clearance_index(absent, "UK_EPR16_out_of_scope").out_of_scope

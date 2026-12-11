@@ -42,6 +42,19 @@ impl Error {
     }
 }
 
+impl Error {
+    pub(crate) fn unmeasured_half_life(name: &str) -> Self {
+        Error::UnknownNuclide {
+            name: name.to_string(),
+            message: format!(
+                "no half-life for '{name}'. It is radioactive, but no half-life has been \
+                 measured for it, so its activity cannot be computed and it is not \
+                 treated as stable. Supply a half-life through the decay_data argument."
+            ),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

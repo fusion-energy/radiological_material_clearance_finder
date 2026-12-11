@@ -156,7 +156,7 @@
    "source": "10 CFR 61.55",
    "url": "https://www.ecfr.gov/current/title-10/chapter-I/part-61/subpart-C/section-61.55",
    "retrieved": "2026-09-10",
-   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94).",
+   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94). Table 1 limits alpha emitting transuranic nuclides with half-life greater than 5 years to 100 nCi/g as a class and does not list them. The nuclides held here are the ones OpenMC's waste.py lists, with one addition: Am-242m (Am242_m1), a 141 year alpha emitting transuranic isomer that OpenMC's list omits.",
    "metal_overrides": {
     "C14": 80.0,
     "Ni59": 220.0,
@@ -182,7 +182,8 @@
     "Bk247": 100.0,
     "Cf249": 100.0,
     "Cf250": 100.0,
-    "Cf251": 100.0
+    "Cf251": 100.0,
+    "Am242_m1": 100.0
    }
   },
   {
@@ -221,10 +222,15 @@
    "source": "10 CFR 61.55",
    "url": "https://www.ecfr.gov/current/title-10/chapter-I/part-61/subpart-C/section-61.55",
    "retrieved": "2026-09-10",
-   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94).",
+   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94). Table 2 prints no value in this column for H-3, Co-60 and the total of all nuclides with less than 5 year half-life: note 1 to the table says no limits are established for them in Class B or C wastes. H-3 and Co-60 are therefore in unlimited, and the dynamic rule nrc_short_lived_unlimited reports every nuclide with a half-life under 5 years as unlimited too, so none of them reads as activity the table is silent about.",
    "metal_overrides": {
     "Ni63": 700.0
-   }
+   },
+   "unlimited": [
+    "Co60",
+    "H3"
+   ],
+   "dynamic_rule": "nrc_short_lived_unlimited"
   },
   {
    "name": "NRC_short_C",
@@ -240,10 +246,15 @@
    "source": "10 CFR 61.55",
    "url": "https://www.ecfr.gov/current/title-10/chapter-I/part-61/subpart-C/section-61.55",
    "retrieved": "2026-09-10",
-   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94).",
+   "notes": "10 CFR 61.55 Tables 1 and 2, verified against the eCFR text dated 2026-09-01. Values in Ci/m3 except the transuranic entries of Table 1, which the regulation gives in nCi/g and which are held in limits_per_gram. The activated metal values are separate rows in the regulation, so metal overrides both replace limits (C-14, Ni-63) and add nuclides that have no non-metal limit at all (Ni-59, Nb-94). Table 2 prints no value in this column for H-3, Co-60 and the total of all nuclides with less than 5 year half-life: note 1 to the table says no limits are established for them in Class B or C wastes. H-3 and Co-60 are therefore in unlimited, and the dynamic rule nrc_short_lived_unlimited reports every nuclide with a half-life under 5 years as unlimited too, so none of them reads as activity the table is silent about.",
    "metal_overrides": {
     "Ni63": 7000.0
-   }
+   },
+   "unlimited": [
+    "Co60",
+    "H3"
+   ],
+   "dynamic_rule": "nrc_short_lived_unlimited"
   }
  ]
 }

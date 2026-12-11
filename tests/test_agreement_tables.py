@@ -44,6 +44,10 @@ FETTER_STATES = {"Eu150_m1": "Eu150", "Hf178_m1": "Hf178_m2", "Ir192_m1": "Ir192
 #: "Rh-102m" with 207 d, the reverse of what those names denote in current
 #: evaluations, so each row is keyed to the state its half-life identifies.
 STRLSCHV_STATES = {"Rh102": "Rh102_m1", "Rh102_m1": "Rh102"}
+#: 10 CFR 61.55 Table 1 limits alpha emitting transuranics with a half-life over
+#: 5 years as a class. OpenMC's list of them omits Am-242m, 141 years with an
+#: alpha branch, which ``tools/build_us.py`` adds.
+NRC_LONG_ADDITIONS = {"Am242_m1": 100.0}
 
 
 @pytest.mark.parametrize("name", sorted(OPENMC_TABLES))
@@ -51,7 +55,8 @@ def test_us_tables_match_openmc(name):
     """Extracted from OpenMC's own source, so every value must match exactly.
 
     Three Fetter keys are re-keyed, see `FETTER_STATES`. The names differ and
-    the numbers do not.
+    the numbers do not. NRC_long holds one nuclide OpenMC's list does not, see
+    `NRC_LONG_ADDITIONS`.
     """
     expected = OPENMC_TABLES[name]
     limit_set = get_limit_set(name)
@@ -61,7 +66,11 @@ def test_us_tables_match_openmc(name):
     expected_limits = {states.get(k, k): v for k, v in expected["limits"].items()}
     assert limit_set.limits == pytest.approx(expected_limits)
     assert limit_set.metal_overrides == pytest.approx(expected["metal_overrides"])
-    assert limit_set.limits_per_gram == pytest.approx(expected["limits_per_gram"])
+    expected_per_gram = dict(expected["limits_per_gram"])
+    if name == "NRC_long":
+        assert not set(NRC_LONG_ADDITIONS) & set(expected_per_gram)
+        expected_per_gram.update(NRC_LONG_ADDITIONS)
+    assert limit_set.limits_per_gram == pytest.approx(expected_per_gram)
 
 
 @pytest.mark.parametrize("name", sorted(PR3898_TABLES))

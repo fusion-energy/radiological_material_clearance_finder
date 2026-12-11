@@ -270,6 +270,56 @@ fn metal_and_dynamic_rows() {
     let result = assess(&assay(&[("Mn54", 700.0), ("Cs137", 1e6)]), &set);
     assert_eq!(result.limits_used, [("Mn54".to_string(), 700.0)]);
     assert!(close(result.index, 1.0, 1e-12));
+
+    // The Class B and C columns print no value for the same row, so there
+    // the short lived nuclides are unlimited and not merely unlisted.
+    let mut data = toy("TOY_DYNAMIC_UNLIMITED", &[("Fe55", 10.0)]);
+    data.dynamic_rule = Some("nrc_short_lived_unlimited".into());
+    let set = LimitSet::new(data).unwrap();
+    let result = assess(
+        &assay(&[("Mn54", 700.0), ("Fe55", 5.0), ("Cs137", 1e6)]),
+        &set,
+    );
+    assert_eq!(result.unlimited, ["Mn54"]);
+    assert_eq!(result.limits_used, [("Fe55".to_string(), 10.0)]);
+    assert_eq!(result.uncovered, [("Cs137".to_string(), 1e6)]);
+    assert!(close(result.index, 0.5, 1e-12));
+}
+
+#[test]
+fn nrc_class_b_and_c_place_no_limit_on_tritium_cobalt_and_the_short_lived() {
+    let material = assay(&[("Co60", 1e6), ("H3", 1e5), ("Mn54", 1e4), ("Cs137", 10.0)])
+        .with_density(7.87)
+        .unwrap();
+    for name in ["NRC_short_B", "NRC_short_C"] {
+        let result = assess(&material, &get_limit_set(name).unwrap());
+        assert_eq!(result.unlimited, ["Co60", "H3", "Mn54"], "{name}");
+        assert!(result.uncovered.is_empty(), "{name}");
+    }
+    let class_a = assess(&material, &get_limit_set("NRC_short_A").unwrap());
+    assert!(class_a.unlimited.is_empty());
+}
+
+#[test]
+fn a_mass_alone_does_not_make_a_radioactive_nuclide_stable() {
+    let data = DecayData::shared_default();
+    // ENDF/B-VIII.0 has no evaluation; the Livechart table has 2.8 minutes.
+    assert_eq!(data.half_life("Os197").unwrap(), Some(168.0));
+    // Radioactive, with a mass and no measured half-life.
+    for name in ["W193", "Ir200", "Am228", "Pb216"] {
+        let error = data.half_life(name).unwrap_err().to_string();
+        assert!(error.contains("no half-life has been measured"), "{error}");
+        assert!(!data.knows(name).unwrap());
+        assert!(data.atomic_mass(name).is_ok());
+        let stable = data.with_overrides([(name, None)]).unwrap();
+        assert_eq!(stable.half_life(name).unwrap(), None);
+        let given = data.with_overrides([(name, Some(60.0))]).unwrap();
+        assert_eq!(given.half_life(name).unwrap(), Some(60.0));
+    }
+    // Stable, and observationally stable as ENDF/B-VIII.0 has it.
+    for name in ["Fe56", "Xe136", "Ta180_m1"] {
+        assert_eq!(data.half_life(name).unwrap(), None, "{name}");
+    }
 }
 
 #[test]

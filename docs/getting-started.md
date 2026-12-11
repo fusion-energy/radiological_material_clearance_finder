@@ -1033,8 +1033,8 @@ NRC_long                                0    100.0%  True
 UK_EPR16_norm                           0    100.0%  True
 UK_IRR17_natural                        0    100.0%  True
 Fetter                          1.231e-10      0.0%  True
-NRC_short_C                      1.33e-09     97.5%  True
-NRC_short_B                      1.39e-07     97.5%  True
+NRC_short_C                      1.33e-09      0.0%  True
+NRC_short_B                      1.39e-07      0.0%  True
 NRC_short_A                     6.456e-06      0.0%  True
 UK_LLW                           7.59e-05      0.0%  True
 UK_EPR16_exempt_material          0.09109      0.0%  True

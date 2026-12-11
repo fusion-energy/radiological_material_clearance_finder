@@ -63,16 +63,26 @@ pub enum DynamicRule {
     /// years. The Class A column limits their total to 700 Ci/m3, so every
     /// such nuclide that does not have its own row takes that limit.
     NrcShortLivedClassA,
+    /// The same row in the Class B and Class C columns, which print no value
+    /// for it: under note 1 of the table these nuclides are not limited in
+    /// those classes. Every nuclide with a half-life under five years that
+    /// has no row of its own is reported as unlimited, as a nuclide named in
+    /// `unlimited` is, in place of as one the table is silent about.
+    NrcShortLivedUnlimited,
 }
 
 impl DynamicRule {
     /// Every rule.
-    pub const ALL: [DynamicRule; 1] = [DynamicRule::NrcShortLivedClassA];
+    pub const ALL: [DynamicRule; 2] = [
+        DynamicRule::NrcShortLivedClassA,
+        DynamicRule::NrcShortLivedUnlimited,
+    ];
 
     /// The name a limit set's `dynamic_rule` field refers to the rule by.
     pub fn as_str(self) -> &'static str {
         match self {
             DynamicRule::NrcShortLivedClassA => "nrc_short_lived_class_a",
+            DynamicRule::NrcShortLivedUnlimited => "nrc_short_lived_unlimited",
         }
     }
 }

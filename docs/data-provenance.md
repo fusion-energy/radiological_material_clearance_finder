@@ -43,6 +43,81 @@ branching fractions from the IAEA Nuclear Data Section for ground states and
 from the ENDF/B decay sublibrary, as carried by an OpenMC depletion chain, for
 metastable states and for ground states the IAEA table gives no alpha intensity.
 
+### Half-lives ENDF/B-VIII.0 does not supply
+
+AME2020 gives a mass to 4294 nuclides and ENDF/B-VIII.0 evaluates the decay of
+3561, and the library reads a nuclide with a mass and no half-life as stable.
+That is right for about 250 of the 733 in between. `build_decay_data.py` sorts
+all of them against the IAEA Livechart ground state table, and records the
+result in `half_life.json`:
+
+| What the Livechart table says | Count | What the library does |
+|---|---|---|
+| a measured half-life | 185 | takes it; the nuclides are named in `gap_filled` |
+| `STABLE` | 243 | stable |
+| a natural isotopic abundance, with a half-life or a lower bound | 14 | stable, as ENDF/B-VIII.0 has them |
+| only a bound on the half-life | 69 | named in `unmeasured` |
+| no half-life at all | 86 | named in `unmeasured` |
+| nothing: the nuclide is not listed | 136 | named in `unmeasured` |
+
+Os-197, 2.8 minutes, is one of the 185. No ENDF/B-VIII.0 value is changed by
+this, and a nuclide ENDF evaluates keeps its value whatever Livechart says,
+W-186 included, which Livechart calls stable.
+
+The 14 are Ba-132, Ce-138, Ce-142, Cr-50, Eu-151, Os-184, Se-82, Te-123,
+Te-130, W-183, Xe-124, Xe-134, Xe-136 and Zn-70. Xe-136 and Se-82 have measured
+double beta half-lives of 2e21 and 1e20 years. They stay stable because that
+is how ENDF/B-VIII.0 has them, their activity is far below anything a limit
+could register, and a radioactive nuclide no table lists is reported as
+uncovered activity.
+
+The 291 nuclides in `unmeasured` are radioactive and have no half-life to
+compute an activity from. A bound is not a measurement: most of the 69 are
+`> 160 ns` to `> 640 ns`, the flight time of a fragment separator, which says
+the nuclide lived long enough to be seen. Looking one up raises
+`UnknownNuclideError`, saying no half-life has been measured, where it used to
+return stable. W-193, Ir-200, Pb-216 and Am-228 are among them. Supply a value,
+or `None` for stable, with `DecayData.with_overrides` if you have one.
+
+`tests/data/stable_nuclides.json` holds the 243 and the 14, written by the same
+build, and `test_data_integrity.py` checks that every nuclide with a mass and
+no half-life is in it or in `unmeasured`.
+
+### Half-lives that depart from ENDF/B-VIII.0
+
+One does, set in the `OVERRIDES` table of `build_decay_data.py` and recorded
+with its reference in `_overrides` in `half_life.json`:
+
+| Nuclide | ENDF/B-VIII.0 | Used | Reference |
+|---|---|---|---|
+| Fe-60 | 1.5e6 y | 2.62e6 y | Rugel et al., Phys. Rev. Lett. 103, 072502 (2009), as adopted by NUBASE2020 and ENSDF |
+
+With the older value an activity worked out from an atom count is 1.75 times
+too high. The build stops unless the override agrees with the Livechart table.
+OpenMC's `openmc.data.half_life` returns the ENDF value, so an Fe-60 activity
+computed from atoms here is 0.57 of OpenMC's. To reproduce OpenMC exactly, pass
+`DecayData().with_overrides({"Fe60": 4.73364e13})` or a chain file.
+
+### Alpha fractions
+
+The Livechart ground state table prints a branching percentage with nothing to
+say whether it is a measurement or a bound. Three values that are upper limits,
+or contradict themselves, are set to zero in the `OVERRIDES` table of
+`build_decay_modes.py`, each with its reason, and recorded in `_overrides` in
+`alpha_fraction.json`: Pb-202 (listed as alpha 1%, which is the limit < 1%),
+Re-187 (0.0001%, the limit < 0.0001%) and Ra-229 (listed as beta 100% and
+alpha 100%). No alpha decay has been observed for any of them.
+
+An alpha branch listed with no intensity is not read as a value. The ENDF/B
+chain decides where it covers the nuclide, and what the other branches leave
+over is used only where it does not. That moved Tl-186 from 1.0 to 6e-5 and
+Tl-183 from 1.0 to 0.5.
+
+Five nuclides with a half-life have no entry: Bk-233, Db-266, Db-268, F-13 and
+Po-222. ENDF/B does not evaluate them and the Livechart table gives no usable
+decay mode, so they are named in `_unquantified` and, like any nuclide with no
+entry, count against the alpha limit and the beta or gamma limit both.
+
 ### The UK table is the one in force
 
 `UK_EPR16_*` is built from the revised text of the regulations, at
@@ -123,7 +198,7 @@ python tools/build_eu_bss.py         # EUR-Lex consolidated XHTML
 python tools/build_iaea.py           # IAEA PDF, needs pdftotext; run after the EU one
 python tools/build_us.py             # OpenMC's waste.py, then the Fetter paper (pdftotext)
 python tools/build_uk_waste.py       # UK LLW policy thresholds, no download
-python tools/build_decay_data.py     # AME2020 and ENDF/B-VIII.0
+python tools/build_decay_data.py     # AME2020, ENDF/B-VIII.0 and IAEA Livechart
 python tools/build_decay_modes.py --chain chain.xml   # IAEA Livechart and an ENDF/B chain
 ```
 

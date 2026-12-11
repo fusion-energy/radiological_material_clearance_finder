@@ -68,7 +68,7 @@ BUILDERS = [
 NOT_REBUILT = {
     "half_life.json": (
         "copied from OpenMC's half_life.json by build_decay_data.py, which needs "
-        "an OpenMC checkout"
+        "an OpenMC checkout, and completed there from the IAEA Livechart table"
     ),
     "atomic_mass.json": (
         "parsed from AME2020 by build_decay_data.py, which also needs the "

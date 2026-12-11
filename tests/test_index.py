@@ -271,6 +271,57 @@ def test_the_nrc_short_lived_rule_limits_by_half_life():
     assert result.uncovered == {"Cs137": 1e6}
 
 
+def test_the_nrc_short_lived_unlimited_rule_reports_by_half_life():
+    """The Class B and C columns print no value for nuclides under five years."""
+    limits = LimitSet(
+        name="TOY_DYNAMIC_UNLIMITED", label="toy", units="Bq/g",
+        limits={"Fe55": 10.0}, dynamic_rule="nrc_short_lived_unlimited",
+    )
+    # Mn-54 is 312 days and Fe-55 2.7 years, Cs-137 is 30 years.
+    result = clearance_index(
+        Material.from_specific_activities({"Mn54": 700.0, "Fe55": 5.0, "Cs137": 1e6}),
+        limits,
+    )
+    assert result.unlimited == ("Mn54",)
+    # A row of its own still limits a short lived nuclide.
+    assert result.limits_used == {"Fe55": 10.0}
+    assert result.index == pytest.approx(0.5)
+    assert result.uncovered == {"Cs137": 1e6}
+
+
+@pytest.mark.parametrize("name", ["NRC_short_B", "NRC_short_C"])
+def test_class_b_and_c_place_no_limit_on_tritium_cobalt_and_the_short_lived(name):
+    """10 CFR 61.55 Table 2 prints an asterisk in both columns for these rows.
+
+    Note 1 to the table says no limits are established for them in Class B or
+    C wastes, which is not the same as the table saying nothing: they used to
+    be reported as uncovered activity.
+    """
+    material = Material.from_specific_activities(
+        {"Co60": 1e6, "H3": 1e5, "Mn54": 1e4, "Cs137": 10.0, "Nb94": 1.0}, density=7.87
+    )
+    result = clearance_index(material, name)
+    assert result.unlimited == ("Co60", "H3", "Mn54")
+    assert set(result.by_nuclide) == {"Cs137"}
+    # Nb-94 is 20 000 years and has no Table 2 row, so the table is silent.
+    assert set(result.uncovered) == {"Nb94"}
+    assert get_limit_set(name).dynamic_rule == "nrc_short_lived_unlimited"
+    # Class A limits all three, so nothing there is unlimited.
+    assert clearance_index(material, "NRC_short_A").unlimited == ()
+
+
+def test_am242m_is_limited_as_an_alpha_emitting_transuranic():
+    """Table 1 limits the class at 100 nCi/g, and Am-242m is in it."""
+    per_gram = get_limit_set("NRC_long").limits_per_gram
+    assert per_gram["Am242_m1"] == 100.0
+    assert len(per_gram) == 21
+    # 100 nCi/g is 3700 Bq/g.
+    material = Material.from_specific_activities({"Am242_m1": 3700.0}, density=7.87)
+    result = clearance_index(material, "NRC_long")
+    assert result.index == pytest.approx(1.0)
+    assert result.uncovered == {}
+
+
 def test_the_threshold_boundary_is_exclusive():
     """An index of exactly the threshold does not clear."""
     limits = LimitSet(name="TOY_EDGE", label="toy", units="Bq/g", limits={"Co60": 1.0})

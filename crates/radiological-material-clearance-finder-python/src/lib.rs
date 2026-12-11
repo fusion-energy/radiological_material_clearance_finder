@@ -326,8 +326,10 @@ fn is_valid(name: &Bound<'_, PyAny>) -> bool {
 ///
 /// Args:
 ///     half_lives: Half-lives in seconds keyed by nuclide name. A nuclide
-///         present in ``atomic_masses`` but absent here is stable. Defaults to
-///         the vendored ENDF/B-VIII.0 values.
+///         present in ``atomic_masses`` but absent here is stable, except for
+///         the radioactive nuclides with no measured half-life, such as
+///         W-193, which raise until given one. Defaults to the vendored
+///         ENDF/B-VIII.0 values.
 ///     atomic_masses: Relative atomic masses in u keyed by nuclide name.
 ///         Defaults to the vendored AME2020 values.
 #[pyclass(

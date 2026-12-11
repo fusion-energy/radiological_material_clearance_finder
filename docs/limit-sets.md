@@ -108,7 +108,7 @@ Its output, pasted verbatim:
 The `Nuclides` column counts entries in `limits` only. It excludes `metal_overrides`,
 `limits_per_gram`, `unlimited` and the catch-all `default_limit`, all of which can also
 supply a limit. That is why the NRC sets look tiny: `NRC_long` has three ordinary rows and
-twenty more expressed in nCi/g. `UK_LLW` and `UK_VLLW` have no per-nuclide rows at all: they
+twenty-one more expressed in nCi/g. `UK_LLW` and `UK_VLLW` have no per-nuclide rows at all: they
 limit gross activity, described below.
 
 ## What the sets mean, jurisdiction by jurisdiction
@@ -313,7 +313,16 @@ values (C-14 goes from 8 to 80 Ci/m3) and add nuclides that have no non-metal ro
 (Ni-59, Nb-94). `NRC_short_A` additionally carries a `dynamic_rule`, because 10 CFR 61.55
 Table 2 row 1 sets a 700 Ci/m3 Class A limit for *all* nuclides with a half-life under five
 years, which cannot be tabulated without knowing the material. Mn-54 above gets its limit
-from that rule, not from a row.
+from that rule, not from a row. The Class B and Class C columns print no value for that
+row, nor for H-3 or Co-60, and note 1 to the table says no limits are established for them
+in those classes. So `NRC_short_B` and `NRC_short_C` list H-3 and Co-60 in `unlimited` and
+carry the rule `nrc_short_lived_unlimited`, which reports every nuclide under five years
+the same way, as activity the table places no limit on and not as activity it is silent
+about.
+
+In `NRC_long`, Table 1 limits alpha emitting transuranic nuclides with a half-life over
+five years to 100 nCi/g as a class without naming them. The nuclides held are the ones
+OpenMC's `waste.py` lists, plus Am-242m (141 years), which that list omits.
 
 `Fetter` is different again: the class C disposal limits for activated metal from Table 2 of
 Fetter, Cheng and Mann, *Long-term radioactive waste from fusion reactors: Part II*, Fusion

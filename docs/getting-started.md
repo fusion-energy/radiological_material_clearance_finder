@@ -41,7 +41,7 @@ compiled Rust extension, so installing from source needs a Rust toolchain.
 
     ```toml
     [dependencies]
-    radiological-material-clearance-finder = "0.1"
+    radiological-material-clearance-finder = "0.2"
     ```
 
     See [using it from Rust](rust.md).
@@ -72,8 +72,9 @@ import radiological_material_clearance_finder as rmcf
 print(rmcf.__version__)
 ```
 
+<!-- docs-test: skip-output -->
 ```text
-0.1.0
+0.2.2
 ```
 
 Note that the distribution name uses hyphens and the import name uses
@@ -233,7 +234,7 @@ print(f"{sized.mass:.6g} g")
 ```
 
 ```text
-InsufficientDataError: total mass is unknown. This material holds relative amounts, so pass volume=, or build it with from_atom_counts or from_masses.
+InsufficientDataError: total mass is unknown. This material holds relative amounts, so give it a volume, or build it from atom counts or masses.
 7802.1 g
 ```
 
@@ -403,7 +404,7 @@ except Exception as exc:
 
 ```text
 1.8692798180969805
-InsufficientDataError: mass density is unknown, and volumetric limits (Ci/m3) need it. Pass density= in g/cm3, or build the material with from_atom_densities, which derives it.
+InsufficientDataError: mass density is unknown, and volumetric limits (Ci/m3) need it. Give the material a density in g/cm3, or build it from atom densities, which derives it.
 ```
 
 There are three ways to supply it, and they are checked against each other where
@@ -452,23 +453,23 @@ cannot supply, rather than raising, so one missing number does not hide every
 result that does not need it:
 
 ```python
-from radiological_material_clearance_finder import Material, clearance_indices
+from radiological_material_clearance_finder import Material, clearance_indices, limit_sets
 
 # Atom densities: a density but no size, so the Bq set cannot be evaluated.
 no_volume = Material.from_atom_densities({"Fe56": 0.084, "Co60": 2.1e-15})
-print(len(clearance_indices(no_volume)), "of 22 sets")
+print(len(clearance_indices(no_volume)), "of", len(limit_sets()), "sets")
 print("StrlSchV_exemption_activity" in clearance_indices(no_volume))
 
 # Mass fractions with no density: the five volumetric sets go too.
 relative = Material.from_mass_fractions({"Fe56": 0.98, "Co60": 2.4e-14})
-print(len(clearance_indices(relative)), "of 22 sets")
+print(len(clearance_indices(relative)), "of", len(limit_sets()), "sets")
 print(sorted(set(clearance_indices(no_volume)) - set(clearance_indices(relative))))
 ```
 
 ```text
-21 of 22 sets
+23 of 24 sets
 False
-16 of 22 sets
+18 of 24 sets
 ['Fetter', 'NRC_long', 'NRC_short_A', 'NRC_short_B', 'NRC_short_C']
 ```
 
@@ -718,7 +719,7 @@ print("by_nuclide ", r.by_nuclide)
 excluded    {}
 credited    {'Y90': 0.5}
 defaulted   ('Ba133',)
-limits_used {'Co60': 0.1, 'Sr90': 1.0, 'Y90': 100.0, 'Ba133': 0.01}
+limits_used {'Ba133': 0.01, 'Co60': 0.1, 'Sr90': 1.0, 'Y90': 100.0}
 by_nuclide  {'Ba133': 30.0, 'Co60': 0.5, 'Sr90': 0.5, 'Y90': 0.015}
 ```
 
@@ -982,6 +983,7 @@ print(json.dumps(r.to_dict(), indent=2))
   "credited": {},
   "uncovered": {},
   "unlimited": [],
+  "gross": {},
   "uncovered_fraction": 0.0
 }
 ```
@@ -1019,11 +1021,13 @@ Fetter                          1.231e-10      0.0%  True
 NRC_short_C                      1.33e-09     97.5%  True
 NRC_short_B                      1.39e-07     97.5%  True
 NRC_short_A                     6.456e-06      0.0%  True
+UK_LLW                           7.59e-05      0.0%  True
 UK_EPR16_exempt_material          0.09109      0.0%  True
 UK_IRR17_registration             0.09109      0.0%  True
 StrlSchV_exemption_activity        0.1101      0.0%  True
 StrlSchV_incineration_100          0.1291      0.0%  True
 StrlSchV_landfill_100              0.1503      0.0%  True
+UK_VLLW                            0.2277      0.0%  True
 StrlSchV_landfill_1000             0.4468      0.0%  True
 StrlSchV_incineration_1000         0.4516      0.0%  True
 StrlSchV_metal_recycling            1.518      0.0%  False
@@ -1065,11 +1069,11 @@ print("retrieved     ", s.retrieved)
 ```text
 jurisdiction   UK
 units          Bq/g
-rows          282
+rows           282
 default_limit  0.01
 source         Environmental Permitting (England and Wales) Regulations 2016, Schedule 23, Part 3 Table 2
 url            https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23
-retrieved      2026-09-10
+retrieved      2026-09-18
 ```
 
 There is also a `notes` field, which is where a set explains its scope test, its
@@ -1079,16 +1083,17 @@ catch-all and any reason it is not expected to agree with a neighbouring set.
 
 Being straight about the provenance of the numbers on this page:
 
-- Every code block above was executed and its output pasted verbatim, on
-  CPython 3.14.4 with version 0.1.0 of the package, and the full test suite of
-  277 tests passes.
+- Every code block above is executed by `tests/test_docs.py`, which fails if a
+  snippet prints anything other than the output pasted beneath it. The one
+  exception is the version number near the top, which a source checkout cannot
+  reproduce.
 - The limit tables are generated from official sources by scripts in `tools/`,
   and each set records the URL and retrieval date it came from. Nothing reaches
   the network at run time.
 - The US sets agree with `openmc.Material.waste_disposal_rating` to floating
   point round-off. The IAEA PDF extraction and the EU XHTML parse agree on all
   257 values they have in common, by independent paths. All 81 Fetter lower
-  bounds match the 1990 paper. Four regulatory tables re-derived from the live
+  bounds match the 1990 paper. Five regulatory tables re-derived from the live
   sources match the committed data.
 - **No human has checked any of it against the source regulations.** All of the
   agreement above is machine against machine. Treat this package as a
@@ -1097,7 +1102,7 @@ Being straight about the provenance of the numbers on this page:
 
 ## Next steps
 
-- [Limit sets](api/limits.md) for the 22 sets, their jurisdictions, units and
+- [Limit sets](api/limits.md) for the 24 sets, their jurisdictions, units and
   recorded sources.
 - [Material](api/material.md) for every constructor argument, the activity unit
   conversions and the exact error conditions.

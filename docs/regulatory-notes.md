@@ -64,7 +64,7 @@ UK_IRR17_notification
   excluded    {'Nb95': 'in secular equilibrium with Zr95, whose limit already accounts for it'}
 UK_EPR16_out_of_scope
   index       5.5
-  limits used {'Zr95': 0.1, 'Nb95': 1.0}
+  limits used {'Nb95': 1.0, 'Zr95': 0.1}
   excluded    {}
 ```
 
@@ -79,20 +79,28 @@ regulation's Table 3 names Nb-95m rather than Nb-95, and no Nb-95m is present.
     *membership* of the sum, which is what `excluded` reports.
 
 The disagreement is not confined to Zr-95. Of the 51 parents that EPR16
-Schedule 23 Part 3 Table 3 and IRR 2017 Schedule 7 Part 1 have in common, 12
+Schedule 23 Part 3 Table 3 and IRR 2017 Schedule 7 Part 1 have in common, 11
 carry different daughters: Am-242m, Bi-212, Pb-212, Ra-224, Ra-226, Th-228,
-Th-229, Th-234, U-232, U-235, U-238 and Zr-95.
+Th-229, Th-234, U-232, U-238 and Zr-95.
 
 It also happens *within* a single regulation. EPR 2016 Part 6 paragraph 29
 directs the markers in its own Table 5 to Part 6 Table 8, not to the Part 3
 Table 3 used by the out of scope values. Table 3 has 57 parents and Table 8 has
-31; of the 27 they share, 16 carry different daughters. Table 3 gives U-235
-twelve daughters (Th-231, Pa-231, Ac-227, Th-227, Fr-223, Ra-223, Rn-219,
-Po-215, Pb-211, Bi-211, Tl-207, Po-211) where Table 8 gives it only Th-231.
+30; of the 26 they share, 13 carry different daughters: Am-242m, Bi-212,
+Ce-144, Pb-212, Ra-224, Ra-226, Th-228, Th-229, Th-234, U-232, U-240, Zr-95 and
+Zr-97.
+
+These counts compare the `+` lists held in `secular_equilibrium`. Table 3 also
+carries whole-chain `sec` rows for U-238, U-235 and Th-232, whose longer lists
+are held separately in `secular_equilibrium_sec`: U-235's `+` row accounts for
+Th-231 alone in both tables, while its `sec` row accounts for twelve daughters
+(Th-231, Pa-231, Ac-227, Th-227, Fr-223, Ra-223, Rn-219, Po-215, Pb-211, Bi-211,
+Tl-207, Po-211). See
+[Whole-chain rows](#whole-chain-rows-are-selected-when-the-chain-is-present).
 
 ### Which set uses which daughter table
 
-Each limit set carries its own table, so no set can borrow another's. The 22
+Each limit set carries its own table, so no set can borrow another's. The 24
 shipped sets resolve to six distinct tables:
 
 | Daughter table | Parents | Limit sets |
@@ -102,9 +110,9 @@ shipped sets resolve to six distinct tables:
 | IRR 2017 Sch 7 Part 1 progeny table | 56 | `UK_IRR17_notification`, `UK_IRR17_registration` |
 | EU 2013/59 Annex VII Table A progeny footnote | 36 | `EU_BSS_clearance` |
 | IAEA GSR Part 3 Table I.2 progeny footnote | 36 | `IAEA_GSR3_clearance` |
-| EPR 2016 Sch 23 Part 6 Table 8 | 31 | `UK_EPR16_exempt_material` |
+| EPR 2016 Sch 23 Part 6 Table 8 | 30 | `UK_EPR16_exempt_material` |
 | IRR 2017 Sch 7 Part 2 progeny table | 4 | `UK_IRR17_natural` |
-| none | 0 | `Fetter`, `NRC_long`, `NRC_short_A`, `NRC_short_B`, `NRC_short_C` |
+| none | 0 | `Fetter`, `NRC_long`, `NRC_short_A`, `NRC_short_B`, `NRC_short_C`, `UK_LLW`, `UK_VLLW` |
 
 The EU and IAEA tables are separate sources that happen to be identical, which
 is the expected result since the directive adopts the IAEA values. You can
@@ -128,13 +136,14 @@ for key, names in sorted(groups.items(), key=lambda kv: -len(kv[0])):
  57 parents  UK_EPR16_norm, UK_EPR16_out_of_scope
  56 parents  UK_IRR17_notification, UK_IRR17_registration
  36 parents  EU_BSS_clearance, IAEA_GSR3_clearance
- 31 parents  UK_EPR16_exempt_material
+ 30 parents  UK_EPR16_exempt_material
   4 parents  UK_IRR17_natural
-  0 parents  Fetter, NRC_long, NRC_short_A, NRC_short_B, NRC_short_C
+  0 parents  Fetter, NRC_long, NRC_short_A, NRC_short_B, NRC_short_C, UK_LLW, UK_VLLW
 ```
 
 The US sets have no daughter table because 10 CFR 61.55 and Fetter do not
-publish one. Nothing is credited to a parent in those sets, and no
+publish one, and the two UK waste category sets limit gross activity, where
+every nuclide counts. Nothing is credited to a parent in those sets, and no
 `exclude_daughters` setting changes that.
 
 ### Two conditions before a parent can account for a daughter
@@ -335,24 +344,25 @@ EPR 2016 Table 5 and IRR 2017 column 4 both give U-240 1000 Bq/g plain against
 10 Bq/g marked, the stricter direction, while the IRR 2017 notification column
 above runs the other way.
 
-### Whole-chain rows are carried but not selected
+### Whole-chain rows are selected when the chain is present
 
 A third kind of row exists. Some sources give a parent a value for the parent
 taken *with its entire natural series* in secular equilibrium, rather than with
 a listed set of daughters. Those are stored under a `_sec` suffix so they stay
-distinct from a plain row.
+distinct from a plain row, and the series the value covers is held in
+`LimitSet.secular_equilibrium_sec`.
 
-!!! warning "Known limitation"
-    Unlike the marked `+` rows, a `_sec` row is **not** selected automatically
-    when the chain is present. It is promoted to the plain limit only when it is
-    the only row published for that nuclide, which is what makes
-    `UK_IRR17_natural` give natural uranium its published 1 Bq/g. Where a plain
-    row also exists, the plain row is always used and the whole-chain value is
-    inert.
+The whole-chain value is applied when the material holds any member of that
+series beyond the ones the parent's `+` list already covers. The series members
+are then treated as the parent's daughters: accounted for by the parent's limit
+up to the parent's own activity, and reported in `excluded` or `credited`. With
+the parent alone, or with only its `+` daughters, the plain row applies. Where a
+source publishes only the whole-chain row for a nuclide, as `UK_IRR17_natural`
+does for U-238 and Th-232, that value is also the plain limit, which is what
+gives natural uranium its published 1 Bq/g there.
 
-`UK_EPR16_norm` is where this bites. Schedule 23 Part 3 Table 1 gives U-238 a
-plain 5 Bq/g and a whole-chain 0.5 Bq/g, and the whole-chain value is never
-applied:
+`UK_EPR16_norm` shows the switch. Schedule 23 Part 3 Table 1 gives U-238 a
+plain 5 Bq/g and a whole-chain 0.5 Bq/g:
 
 ```python
 from radiological_material_clearance_finder import Material, clearance_index, get_limit_set
@@ -367,18 +377,34 @@ ore = Material.from_specific_activities(
 )
 r = clearance_index(ore, "UK_EPR16_norm")
 print("limit applied to U-238       ", r.limits_used["U238"], "Bq/g")
+
+separated = Material.from_specific_activities({"U238": 1.0, "Th234": 1.0}, name="separated")
+r = clearance_index(separated, "UK_EPR16_norm")
+print("without the rest of the chain", r.limits_used["U238"], "Bq/g")
 ```
 
 ```text
 Table 1 U-238 plain row      5.0 Bq/g
 Table 1 U-238 whole-chain row 0.5 Bq/g
-limit applied to U-238        5.0 Bq/g
+limit applied to U-238        0.5 Bq/g
+without the rest of the chain 5.0 Bq/g
 ```
 
-The same applies to Th-232 (5 against 0.5) and U-235 (5 against 1) in that set.
-For a NORM material genuinely in secular equilibrium this is a factor of ten
-non-conservative, and the whole-chain value has to be applied by hand. Read the
-values off `LimitSet.limits` under the `_sec` keys.
+The same holds for Th-232 (5 against 0.5) and U-235 (5 against 1) in that set,
+and for the `_sec` rows of `UK_EPR16_out_of_scope` and `UK_EPR16_exempt_material`. Both values can be
+read off `LimitSet.limits`, the whole-chain one under its `_sec` key.
+[Two published values for one parent](#two-published-values-for-one-parent)
+below works the out of scope case through.
+
+!!! warning "Presence, not equilibrium, triggers the switch"
+    The whole-chain value is selected as soon as any series member beyond the
+    `+` list is present, at any activity. The code does not test that the series
+    is actually in equilibrium with the parent, so a trace of U-234 beside U-238
+    is enough to move U-238 from 5 Bq/g to 0.5 Bq/g in `UK_EPR16_norm`, and from
+    1 Bq/g to 0.01 Bq/g in `UK_EPR16_out_of_scope`. That errs on the strict
+    side, but it means chemically separated uranium, which always carries U-234,
+    is assessed against the whole-chain value. Check `limits_used` to see which
+    row was applied.
 
 ## Catch-all limits, and the activity that leaves the sum
 
@@ -421,7 +447,7 @@ for name in ("StrlSchV_unrestricted", "UK_IRR17_notification", "EU_BSS_clearance
 
 ```text
 StrlSchV_unrestricted    index      1.32  defaulted ()          uncovered {}                 uncovered_fraction 0.00%
-UK_IRR17_notification    index       301  defaulted ('W188',)   uncovered {'W188': 0}      uncovered_fraction 0.00%
+UK_IRR17_notification    index       301  defaulted ('W188',)   uncovered {}                 uncovered_fraction 0.00%
 EU_BSS_clearance         index      1.02  defaulted ()          uncovered {'W188': 3.0}      uncovered_fraction 10.70%
 ```
 
@@ -554,7 +580,7 @@ for name in ("EU_BSS_clearance", "IAEA_GSR3_clearance"):
 ```
 
 ```text
-EU_BSS_clearance       index     0.7  clearable=True   nuclides in sum 14  uncovered 14  uncovered_fraction 0%
+EU_BSS_clearance       index     0.7  clearable=True   nuclides in sum 14  uncovered  0  uncovered_fraction 0%
 IAEA_GSR3_clearance    index       0  clearable=True   nuclides in sum  0  uncovered 14  uncovered_fraction 100%
 ```
 
@@ -580,7 +606,7 @@ package, so the state of verification is stated plainly.
 `openmc.Material.waste_disposal_rating` to floating point round-off across 24
 tests in CI. The IAEA PDF extraction and the EU XHTML parse agree on all 257
 values they have in common, having been derived by completely independent paths.
-All 81 Fetter lower bounds match the 1990 paper. The four regulatory tables
+All 81 Fetter lower bounds match the 1990 paper. The five regulatory tables
 re-derived from live sources match the committed data.
 
 **No human has checked any of it against the source regulations.** Every

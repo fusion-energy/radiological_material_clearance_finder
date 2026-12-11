@@ -1,12 +1,12 @@
-# Pinned so a docs build is reproducible.
+# The docs toolchain, with the four top-level packages pinned. Their own
+# dependencies are not pinned, so a build is repeatable only as far as those
+# stay compatible. Dependabot bumps these pins, see .github/dependabot.yml.
 #
 # mkdocs is capped below 2.0 deliberately: the 2.0 pre-releases are already on
 # PyPI, drop the plugin system and are declared incompatible with Material.
 #
-# Note this toolchain needs Python 3.10 or newer, because mkdocstrings 1.0 and
-# mkdocstrings-python 2.0 dropped 3.9. The package itself still supports 3.9,
-# which is why the docs job pins its own interpreter rather than sharing the
-# test matrix.
+# This toolchain needs Python 3.10 or newer, because mkdocstrings 1.0 and
+# mkdocstrings-python 2.0 dropped 3.9. That is also the package's own floor.
 mkdocs==1.6.1
 mkdocs-material==9.7.7
 mkdocstrings==1.0.8

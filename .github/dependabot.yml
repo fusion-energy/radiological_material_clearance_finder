@@ -1,10 +1,10 @@
 version: 2
 
 updates:
-  # The publish workflow pins pypa/gh-action-pypi-publish to a commit SHA, which
-  # is the form the action's maintainers recommend but which never updates on its
-  # own. Dependabot bumps the SHA and rewrites the version comment beside it, so
-  # the pin stays current without anyone having to remember it.
+  # The workflows pin every action to a commit SHA, which cannot be moved
+  # upstream but never updates on its own. Dependabot bumps the SHA and rewrites
+  # the version comment beside it, so the pins stay current without anyone
+  # having to remember them.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -21,5 +21,15 @@ updates:
       interval: monthly
     groups:
       cargo:
+        patterns:
+          - "*"
+
+  # The pinned docs toolchain in docs/requirements.txt.
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: monthly
+    groups:
+      docs:
         patterns:
           - "*"

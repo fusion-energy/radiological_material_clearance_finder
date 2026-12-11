@@ -75,3 +75,9 @@ where
 {
     values.into_iter().fold(0.0, |acc, v| acc + *v.borrow())
 }
+
+// Compiles and runs the examples in the crate README under `cargo test`, so
+// the page crates.io shows cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

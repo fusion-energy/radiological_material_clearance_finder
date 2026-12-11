@@ -20,14 +20,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
-      # Not the test matrix. The package supports 3.9, but mkdocstrings 1.0 and
-      # mkdocstrings-python 2.0 dropped it, so the docs toolchain needs 3.10 or
-      # newer regardless of what the package itself supports.
-      - uses: actions/setup-python@v7
+      # One fixed interpreter rather than the test matrix: the docs only need
+      # building once. mkdocstrings 1.0 and mkdocstrings-python 2.0 need 3.10
+      # or newer, which is also the oldest Python the package supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
 
@@ -42,16 +42,14 @@ jobs:
       - name: Build
         run: mkdocs build --strict
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
           path: site
 
   deploy:
-    # GitHub Pages needs a paid plan for a private repository, and this one is
-    # private on a free organisation, so deployment is skipped until the repo is
-    # public. Left as a condition rather than deleted: the build job above still
-    # proves the docs are sound on every change, and this starts working the
-    # moment the repository becomes public, with no edit needed here.
+    # Publishes the site to GitHub Pages from main only. Pull requests stop
+    # at the build job above, which proves the docs are sound without
+    # publishing them.
     #
     # actions/configure-pages is deliberately absent. It fails hard when Pages
     # is not enabled, and MkDocs does not need it: it only rewrites configs for
@@ -67,4 +65,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

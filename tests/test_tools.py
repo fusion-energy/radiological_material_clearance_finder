@@ -169,7 +169,7 @@ def verify():
 
 def test_every_shipped_table_is_either_rebuilt_or_accounted_for(verify):
     """A table nothing regenerates has to say so, not vanish from the report."""
-    shipped = {str(p.relative_to(verify.DATA)) for p in verify.DATA.rglob("*.json")}
+    shipped = {p.relative_to(verify.DATA).as_posix() for p in verify.DATA.rglob("*.json")}
     rebuilt = {name for name, _, _ in verify.BUILDERS}
     assert rebuilt | set(verify.NOT_REBUILT) == shipped
     assert "limits/uk_waste.json" in rebuilt

@@ -151,7 +151,55 @@ def test_the_series_walk_adds_only_the_isomer_the_regulations_name():
         series = importlib.import_module("_series")
     finally:
         sys.path.remove(str(TOOLS))
-    assert series.SERIES_ISOMERS == {"U238": ("Pa234_m1",), "Th232": ()}
+    assert series.SERIES_ISOMERS == {"U238": ("Pa234_m1",), "U235": (), "Th232": ()}
+
+
+#: A cut-down decay mode table: one series with two long lived members, short
+#: lived progeny after each, a minor branch below the cutoff and a stable end.
+_SERIES_CSV = """z,n,symbol,half_life_sec,decay_1,decay_1_%,decay_2,decay_2_%,decay_3,decay_3_%
+92,146,U,1.4e17,A,100,,,,
+90,144,Th,2.1e6,B-,100,,,,
+91,143,Pa,2.4e4,B-,100,,,,
+92,142,U,7.7e12,A,100,,,,
+90,140,Th,2.4e12,A,100,,,,
+88,138,Ra,5.0e10,A,100,,,,
+86,136,Rn,3.3e5,A,100,,,,
+84,134,Po,186,A,99.98,B-,0.001,,
+82,132,Pb,STABLE,,,,,,
+85,133,At,1.5,A,100,,,,
+"""
+
+
+def _series_module():
+    sys.path.insert(0, str(TOOLS))
+    try:
+        return importlib.import_module("_series")
+    finally:
+        sys.path.remove(str(TOOLS))
+
+
+def test_series_progeny_is_the_series_less_its_head():
+    series = _series_module()
+    members = series.series_members(_SERIES_CSV, "U238")
+    # The branch to At-218 is below the cutoff and Pb-214 here is stable.
+    assert members == [
+        "Pa234", "Pa234_m1", "Po218", "Ra226", "Rn222", "Th230", "Th234", "U234", "U238",
+    ]
+    assert series.series_progeny(_SERIES_CSV, "U-238") == [m for m in members if m != "U238"]
+
+
+def test_short_lived_progeny_stop_at_the_next_long_lived_member():
+    """Each long lived member accounts for what follows it within months.
+
+    U-238 reaches Th-234 and both Pa-234 states and stops at U-234. Ra-226
+    reaches Rn-222 and Po-218. U-234 and Th-230 decay straight to another long
+    lived member, so they have no list.
+    """
+    series = _series_module()
+    assert series.series_short_lived_progeny(_SERIES_CSV, "U238") == {
+        "Ra226": ["Po218", "Rn222"],
+        "U238": ["Pa234", "Pa234_m1", "Th234"],
+    }
 
 
 # ----------------------------------------------------------------------

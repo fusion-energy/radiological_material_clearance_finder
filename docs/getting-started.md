@@ -1092,7 +1092,7 @@ Being straight about the provenance of the numbers on this page:
   the network at run time.
 - The US sets agree with `openmc.Material.waste_disposal_rating` to floating
   point round-off. The IAEA PDF extraction and the EU XHTML parse agree on all
-  287 values they have in common, by independent paths. All 81 Fetter lower
+  257 per-nuclide values they have in common, by independent paths. All 81 Fetter lower
   bounds match the 1990 paper. Five regulatory tables re-derived from the live
   sources match the committed data.
 - **No human has checked any of it against the source regulations.** All of the

@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _series import series_progeny  # noqa: E402
 from _tables import fetch as _fetch  # noqa: E402
 from _tables import (  # noqa: E402
     Skipped,
@@ -43,6 +44,7 @@ from _tables import (  # noqa: E402
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 URL = "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7/data.xml"
+LIVECHART_URL = "https://nds.iaea.org/relnsd/v1/data?fields=ground_states&nuclides=all"
 DATA = Path(__file__).resolve().parents[1] / "crates" / "radiological-material-clearance-finder" / "data" / "limits"
 CITATION = "Ionising Radiations Regulations 2017, Schedule 7"
 
@@ -252,6 +254,9 @@ def check_layout(tables: list[list[list[str]]]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cached", type=Path)
+    parser.add_argument(
+        "--livechart", type=Path, help="local IAEA Livechart CSV, else downloaded"
+    )
     args = parser.parse_args()
 
     document = args.cached.read_text() if args.cached else fetch(URL)
@@ -273,6 +278,29 @@ def main() -> None:
         part1, 3, "IRR17 Part 1 registration"
     )
     natural, _, natural_eq = parse_limits(part2, 1, "IRR17 Part 2 natural")
+    # Part 2 gives U-238 and Th-232 only as "sec" rows, the value for the head
+    # with its whole series in secular equilibrium, and does not enumerate the
+    # series because it is all of it. Without the list the head's value has no
+    # progeny to account for: U-234 and Th-230 have no row and fall outside the
+    # index, while Ra-226, Ra-228 and Th-228, which do have rows, are charged a
+    # second time on top of the head that already covers them.
+    livechart = (
+        args.livechart.read_text(errors="replace")
+        if args.livechart
+        else _fetch(LIVECHART_URL, timeout=180)
+    )
+    natural_series = {
+        key[: -len("_sec")]: series_progeny(livechart, key[: -len("_sec")])
+        for key in natural
+        if key.endswith("_sec")
+    }
+    for head, members in natural_series.items():
+        stricter = [m for m in members if natural.get(m, float("inf")) < natural[f"{head}_sec"]]
+        if stricter:
+            raise SystemExit(
+                f"{stricter} of the {head} series have a Part 2 row stricter than "
+                f"the whole-series value, which that row would bypass"
+            )
 
     catch_all_notification = find_catch_all(part1, 1)
     catch_all_registration = find_catch_all(part1, 3)
@@ -338,11 +366,16 @@ def main() -> None:
             "limits": natural,
             "limits_secular_equilibrium": natural_eq,
             "secular_equilibrium": progeny2,
+            "secular_equilibrium_sec": natural_series,
             "source": f"{CITATION}, Part 2 column 2",
             "notes": (
                 "Applies to naturally occurring radionuclides that are not processed "
                 "for their radioactive, fissile or fertile properties, whether or not "
-                "they are in secular equilibrium with their progeny."
+                "they are in secular equilibrium with their progeny. U-238 and Th-232 "
+                "are given only as sec rows, the value for the head with its whole "
+                "series in equilibrium. The regulation does not enumerate the series, "
+                "so the progeny in secular_equilibrium_sec are walked from the IAEA "
+                "decay mode table, with Pa-234m as the only isomer."
             ),
             **common,
         },

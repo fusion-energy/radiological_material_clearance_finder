@@ -28,7 +28,11 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _series import series_members  # noqa: E402
+from _series import (  # noqa: E402
+    series_members,
+    series_progeny,
+    series_short_lived_progeny,
+)
 from _tables import (  # noqa: E402
     Skipped,
     check_isomer_states,
@@ -47,9 +51,13 @@ LIVECHART_URL = "https://nds.iaea.org/relnsd/v1/data?fields=ground_states&nuclid
 TABLE_HEADING = "TABLE I.2. LEVELS FOR EXEMPTION OF BULK AMOUNTS OF"
 NEXT_HEADING = "TABLE I.3."
 NATURAL_HEADING = "TABLE I.3. LEVELS FOR CLEARANCE OF MATERIAL"
-#: The heads of the two chains Table I.3 names, "the uranium decay chain" and
-#: "the thorium decay chain".
-NATURAL_SERIES = ("U238", "Th232")
+#: The heads of the chains Table I.3 names, "the uranium decay chain" and "the
+#: thorium decay chain". Natural uranium is two chains, headed by U-238 and by
+#: U-235, and Table I.2 leaves both out as being of natural origin, so reading
+#: "the uranium decay chain" as U-238 alone would leave U-235, Pa-231 and
+#: Ac-227 with no value in either table. RS-G-1.7, which these values come
+#: from, gave the same 1 Bq/g to every radionuclide of natural origin but K-40.
+NATURAL_SERIES = ("U238", "U235", "Th232")
 #: The values Table I.3 gives, which the parse must reproduce. Held here so a
 #: misread fails loudly, not so that they can stand in for the source.
 EXPECTED_NATURAL = {"K40": 10.0, "chain": 1.0}
@@ -116,19 +124,40 @@ def parse_table(text: str) -> dict[str, float]:
     return limits
 
 
-def parse_natural(text: str, livechart: str) -> dict[str, float]:
-    """Read Table I.3 and expand it into a limit per nuclide.
+def parse_natural(
+    text: str, livechart: str
+) -> tuple[dict[str, float], dict[str, list[str]], dict[str, list[str]]]:
+    """Read Table I.3 into limits and whole-chain progeny lists.
 
     Table I.3 gives clearance levels for radionuclides of natural origin: 10
     Bq/g for K-40 and 1 Bq/g for "each radionuclide in the uranium decay chain
-    or the thorium decay chain". Without it the set has no limit for U-238,
-    Th-232, Ra-226 or K-40, so a material of natural uranium matches nothing,
-    scores zero and reads as clearable.
+    or the thorium decay chain". Each radionuclide is to be below the value;
+    the chain is not a mixture whose fractions are added up, so ore with every
+    member of the U-238 chain at 0.5 Bq/g is at half the value and not at
+    seven times it. So the value is written twice, as the EU builder does for
+    the same provision in the directive.
+
+    As a whole-chain ``_sec`` row on the head, with the rest of the chain as
+    its progeny, which is what applies to a chain in equilibrium: the head is
+    charged once and accounts for its progeny. And as a plain row on each
+    member, which is what applies to a member present without its head, and
+    without which U-238, Th-232, Ra-226 and K-40 have no limit at all, so that
+    natural material matches nothing, scores zero and reads as clearable.
 
     The chain row is prose, split over two lines with its value between them, so
     the value is taken as the only number between the K-40 row and the end of
     the table. The membership of each chain is walked from the IAEA decay mode
-    table, as the EU builder does for the same wording in the directive.
+    table.
+
+    A chain is not always whole, and a long lived member present without its
+    head still has its short lived progeny with it at its own activity. Those
+    are one test for the same reason, so each long lived member accounts for
+    the progeny between it and the next long lived member.
+
+    Returns:
+        ``(limits, progeny, short_lived)``: the limits, with the whole-chain
+        value under a ``_sec`` key, each head's progeny, and each long lived
+        member's short lived progeny.
     """
     start = text.find(NATURAL_HEADING)
     if start < 0:
@@ -152,13 +181,18 @@ def parse_natural(text: str, livechart: str) -> dict[str, float]:
         )
 
     limits = {"K40": found["K40"]}
+    progeny = {}
+    short_lived = {}
     for head in NATURAL_SERIES:
         members = series_members(livechart, head)
         if len(members) < 8:
             raise SystemExit(f"only {len(members)} members derived for the {head} chain")
         for member in members:
             limits[member] = found["chain"]
-    return limits
+        limits[f"{head}_sec"] = found["chain"]
+        progeny[head] = series_progeny(livechart, head)
+        short_lived.update(series_short_lived_progeny(livechart, head))
+    return limits, progeny, short_lived
 
 
 def parse_progeny(text: str) -> dict[str, list[str]]:
@@ -291,7 +325,7 @@ def main() -> None:
         extracted = to_text(pdf)
         limits = parse_table(extracted)
         progeny = parse_progeny(extracted)
-        natural = parse_natural(extracted, livechart)
+        natural, series, short_lived = parse_natural(extracted, livechart)
 
     if len(limits) < 200:
         raise SystemExit(f"only {len(limits)} nuclides parsed, expected around 257")
@@ -301,9 +335,26 @@ def main() -> None:
     # the same expansion.
     agreement = cross_check(limits)
     # A Table I.2 row is more specific than a whole-chain value, so it wins.
-    added = sorted(set(natural) - set(limits))
+    clash = sorted(set(short_lived) & set(progeny))
+    if clash:
+        raise SystemExit(
+            f"{clash} have a progeny row under Table I.2 and are also members of a "
+            f"natural chain, so there are two lists to choose between"
+        )
+    progeny.update(short_lived)
+    added = sorted(n for n in set(natural) - set(limits) if not n.endswith("_sec"))
     for name, value in natural.items():
         limits.setdefault(name, value)
+    # The whole-chain value accounts for the progeny at the head's activity,
+    # which is only true of a member the chain value is the limit for. One
+    # with a stricter Table I.2 row of its own would be let off that row.
+    for head, members in series.items():
+        stricter = [m for m in members if limits[m] < limits[f"{head}_sec"]]
+        if stricter:
+            raise SystemExit(
+                f"{stricter} of the {head} chain have a Table I.2 row stricter than "
+                f"the chain value, which the whole-chain row would bypass"
+            )
     for required in ("U238", "Th232", "Ra226", "Pb210", "Po210", "K40"):
         if required not in limits:
             raise SystemExit(f"{required} is missing after expanding Table I.3")
@@ -315,6 +366,7 @@ def main() -> None:
             "units": "Bq/g",
             "limits": limits,
             "secular_equilibrium": progeny,
+            "secular_equilibrium_sec": series,
             "threshold": 1.0,
             "source": "IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3",
             "url": URL,
@@ -329,8 +381,19 @@ def main() -> None:
                 "values and has been superseded by GSG-17 and GSG-18. " + agreement
                 + " Table I.3 gives radionuclides of natural origin 10 Bq/g for K-40 "
                 "and 1 Bq/g for each radionuclide in the uranium or the thorium decay "
-                "chain, which is expanded across the members of the U-238 and Th-232 "
-                "series, walked from the IAEA decay mode table, with Pa-234m as the "
+                "chain. Each radionuclide is to be below the value, which is not a "
+                "sum over the chain, so it is held as a whole-chain _sec row on the "
+                "heads U-238, U-235 and Th-232, which accounts for the progeny in "
+                "secular_equilibrium_sec when the chain is in equilibrium. Each "
+                "member also carries the value as a plain row, which applies to a "
+                "member present without its chain head or well above it. A long "
+                "lived member, such as Ra-226, likewise accounts for its short lived "
+                "progeny down to the next member longer lived than a year, which "
+                "are added to secular_equilibrium. The "
+                "uranium decay chain is read as both natural uranium chains, since "
+                "Table I.2 leaves out U-235 and its progeny as it does U-238. The "
+                "members are walked from the IAEA decay mode table, with Pa-234m "
+                "as the "
                 "only isomer. A Table I.2 row wins where a nuclide has both. The row "
                 "printed as Nb-98 is keyed to Nb98_m1, the 51 minute state that name "
                 "meant when the list was drawn up."

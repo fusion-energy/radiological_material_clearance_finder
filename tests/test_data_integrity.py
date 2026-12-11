@@ -133,10 +133,12 @@ def test_table_sizes_are_what_the_sources_hold():
         "StrlSchV_metal_recycling": 283,
         "StrlSchV_exemption_activity": 755,
         # 257 artificial nuclides from Table A Part 1, plus 30 from expanding the
-        # whole-series values of Table A Part 2 across their members.
-        "EU_BSS_clearance": 287,
-        # 257 from Table I.2, plus the same 30 from Table I.3.
-        "IAEA_GSR3_clearance": 287,
+        # whole-series values of Table A Part 2 across their members, plus the
+        # two whole-series rows themselves.
+        "EU_BSS_clearance": 289,
+        # 257 from Table I.2, plus the same 30 from Table I.3, the 12 members of
+        # the U-235 chain plus U-235 itself, and three whole-chain rows.
+        "IAEA_GSR3_clearance": 303,
         "Fetter": 81,
         "NRC_long": 3,
         "NRC_short_A": 5,
@@ -165,17 +167,105 @@ NATURAL = {
 }
 
 
+#: The U-235 chain, which IAEA Table I.3 covers as part of "the uranium decay
+#: chain" and EU Table A Part 2, which names the U-238 series, does not.
+ACTINIUM_SERIES = {
+    "U235", "Th231", "Pa231", "Ac227", "Th227", "Fr223", "Ra223", "Rn219",
+    "Po215", "Pb211", "Bi211", "Tl207", "Po211",
+}
+
+U238_SERIES = [
+    "U238", "Th234", "Pa234_m1", "U234", "Th230", "Ra226", "Rn222", "Po218",
+    "Pb214", "Bi214", "Po214", "Pb210", "Bi210", "Po210",
+]
+TH232_SERIES = [
+    "Th232", "Ra228", "Ac228", "Th228", "Ra224", "Rn220", "Po216", "Pb212",
+    "Bi212", "Po212", "Tl208",
+]
+NATURAL_SETS = ["EU_BSS_clearance", "IAEA_GSR3_clearance", "UK_IRR17_natural"]
+
+
+@pytest.mark.parametrize("name", NATURAL_SETS)
+@pytest.mark.parametrize("series", [U238_SERIES, TH232_SERIES], ids=["U238", "Th232"])
+def test_a_natural_series_in_equilibrium_is_charged_once(name, series):
+    """One value for a series is one test of it, not one per member.
+
+    The value was once written as a separate limit on every member with
+    nothing tying them together, so ore at half the value scored 7 against the
+    EU and IAEA sets, fourteen members at 0.5 each. UK_IRR17_natural had the
+    whole-series row but no list of what it covers, so Ra-226 was charged
+    again on top of U-238 and U-234 and Th-230 fell outside the index.
+    """
+    from radiological_material_clearance_finder import Material, clearance_index
+
+    result = clearance_index(
+        Material.from_specific_activities({n: 0.5 for n in series}), name
+    )
+    assert result.index == pytest.approx(0.5)
+    assert list(result.by_nuclide) == [series[0]]
+    assert sorted(result.excluded) == sorted(series[1:])
+    assert result.uncovered == {}
+    assert result.clearable
+
+
+@pytest.mark.parametrize("name", ["EU_BSS_clearance", "IAEA_GSR3_clearance"])
+def test_radium_without_its_series_head_is_charged_per_long_lived_member(name):
+    """Scale carries radium and its progeny with no uranium to account for them.
+
+    Ra-226 accounts for its short lived progeny and Pb-210 for its own, so
+    there are two tests and not nine.
+    """
+    from radiological_material_clearance_finder import Material, clearance_index
+
+    radium = U238_SERIES[U238_SERIES.index("Ra226"):]
+    result = clearance_index(
+        Material.from_specific_activities({n: 0.5 for n in radium}), name
+    )
+    assert dict(result.by_nuclide) == pytest.approx({"Ra226": 0.5, "Pb210": 0.5})
+    assert result.uncovered == {}
+
+
+@pytest.mark.parametrize("name", ["EU_BSS_clearance", "IAEA_GSR3_clearance"])
+def test_progeny_above_what_the_series_head_supports_stay_in_the_sum(name):
+    """A trace of uranium must not account for radium far above it."""
+    from radiological_material_clearance_finder import Material, clearance_index
+
+    activities = {n: 5.0 for n in U238_SERIES}
+    activities.update({"U238": 1e-6, "Th234": 1e-6, "Pa234_m1": 1e-6})
+    result = clearance_index(Material.from_specific_activities(activities), name)
+    assert result.index > 5.0
+    assert not result.clearable
+
+
+def test_the_iaea_set_covers_the_u235_chain_and_the_eu_set_says_it_does_not():
+    from radiological_material_clearance_finder import Material, clearance_index
+
+    chain = sorted(ACTINIUM_SERIES - {"Fr223", "Po211"})
+    material = Material.from_specific_activities({n: 0.5 for n in chain})
+    iaea = clearance_index(material, "IAEA_GSR3_clearance")
+    assert iaea.index == pytest.approx(0.5)
+    assert iaea.uncovered == {}
+    european = clearance_index(material, "EU_BSS_clearance")
+    assert sorted(european.uncovered) == chain
+    assert "U-235 series has no value" in get_limit_set("EU_BSS_clearance").notes
+
+
 def test_iaea_and_eu_agree_everywhere_they_overlap():
     """Two independent sources and extraction methods, one PDF and one XHTML."""
     iaea = get_limit_set("IAEA_GSR3_clearance").limits
     european = get_limit_set("EU_BSS_clearance").limits
     shared = set(iaea) & set(european)
-    # 257 in Table I.2 and Table A Part 1, and the 30 natural nuclides both
-    # give one whole-chain value in Table I.3 and Table A Part 2.
-    assert len(shared) == 287
-    assert len(shared - NATURAL) == 257
+    # 257 in Table I.2 and Table A Part 1, the 30 natural nuclides both give
+    # one whole-chain value in Table I.3 and Table A Part 2, and the two
+    # whole-chain rows for U-238 and Th-232.
+    assert len(shared) == 289
+    assert len(shared - NATURAL - {"U238_sec", "Th232_sec"}) == 257
     for name in shared:
         assert iaea[name] == pytest.approx(european[name], rel=1e-12), name
+    # The IAEA set alone reads "the uranium decay chain" as both natural
+    # uranium chains. The directive names the U-238 series.
+    assert set(iaea) - set(european) == ACTINIUM_SERIES | {"U235_sec"}
+    assert set(european) <= set(iaea)
 
 
 def test_uk_irr17_matches_the_eu_directive_it_transcribes():

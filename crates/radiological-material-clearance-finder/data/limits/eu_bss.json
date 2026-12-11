@@ -284,6 +284,7 @@
     "Tl210": 1.0,
     "U234": 1.0,
     "U238": 1.0,
+    "U238_sec": 1.0,
     "Ac228": 1.0,
     "Bi212": 1.0,
     "Pb212": 1.0,
@@ -294,7 +295,8 @@
     "Rn220": 1.0,
     "Th228": 1.0,
     "Th232": 1.0,
-    "Tl208": 1.0
+    "Tl208": 1.0,
+    "Th232_sec": 1.0
    },
    "secular_equilibrium": {
     "Fe52": [
@@ -415,13 +417,77 @@
     ],
     "Es254_m1": [
      "Fm254"
+    ],
+    "Pb210": [
+     "Bi210",
+     "Po210"
+    ],
+    "Ra226": [
+     "At218",
+     "Bi214",
+     "Pb214",
+     "Po214",
+     "Po218",
+     "Rn218",
+     "Rn222",
+     "Tl210"
+    ],
+    "U238": [
+     "Pa234",
+     "Pa234_m1",
+     "Th234"
+    ],
+    "Ra228": [
+     "Ac228"
+    ],
+    "Th228": [
+     "Bi212",
+     "Pb212",
+     "Po212",
+     "Po216",
+     "Ra224",
+     "Rn220",
+     "Tl208"
+    ]
+   },
+   "secular_equilibrium_sec": {
+    "U238": [
+     "At218",
+     "Bi210",
+     "Bi214",
+     "Pa234",
+     "Pa234_m1",
+     "Pb210",
+     "Pb214",
+     "Po210",
+     "Po214",
+     "Po218",
+     "Ra226",
+     "Rn218",
+     "Rn222",
+     "Th230",
+     "Th234",
+     "Tl210",
+     "U234"
+    ],
+    "Th232": [
+     "Ac228",
+     "Bi212",
+     "Pb212",
+     "Po212",
+     "Po216",
+     "Ra224",
+     "Ra228",
+     "Rn220",
+     "Th228",
+     "Tl208"
     ]
    },
    "threshold": 1.0,
    "source": "Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2",
    "url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02013L0059-20140117",
    "retrieved": "2026-12-11",
-   "notes": "Values are given in the directive as kBq/kg, which is numerically identical to Bq/g, and are the same values as IAEA GSR Part 3 (2014) Schedule I Table I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule 7 Part 1 transcribes them and agrees for all but a handful, which tests/test_data_integrity.py lists. UK EPR 2016 Schedule 23 Table 2 is a separate derivation from a 10 microsievert per year dose criterion via Euratom RP 122 and is not expected to match. IAEA RS-G-1.7, which carried an earlier form of these values, has been superseded by GSG-17 and GSG-18. Table A Part 2 gives one value for a whole natural series rather than per nuclide, so the U-238 and Th-232 series values of 1 Bq/g are expanded across their members, walked from the IAEA decay mode table. The only isomer counted as a member is Pa-234m, which Th-234 decays to and which the UK and German progeny tables name; other isomers of members, such as Bi-210m, are given no value by the directive and have none here. Where a nuclide also has an explicit Part 1 row, that row wins. Potassium-40 is listed on its own at 10 Bq/g. The row the directive prints as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up; the name now denotes a 2.86 second ground state."
+   "notes": "Values are given in the directive as kBq/kg, which is numerically identical to Bq/g, and are the same values as IAEA GSR Part 3 (2014) Schedule I Table I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule 7 Part 1 transcribes them and agrees for all but a handful, which tests/test_data_integrity.py lists. UK EPR 2016 Schedule 23 Table 2 is a the table substituted in 2018, which carries these values for most artificial nuclides and differs for a few, C-14, I-131 and Cs-137 among them, and for the natural series. IAEA RS-G-1.7, which carried an earlier form of these values, has been superseded by GSG-17 and GSG-18. Table A Part 2 gives one value for a whole natural series in secular equilibrium with its progeny, 1 Bq/g for the U-238 and for the Th-232 series. It is held as a whole-series _sec row on the series head, which accounts for the progeny in secular_equilibrium_sec when the series is in equilibrium, so such a series is charged once and not once per member. Each member also carries the value as a plain row, which is what applies to a member present without its series head or well above it. A long lived member, such as Ra-226, likewise accounts for its short lived progeny down to the next member longer lived than a year, which are added to secular_equilibrium. The members are walked from the IAEA decay mode table. The only isomer counted as a member is Pa-234m, which Th-234 decays to and which the UK and German progeny tables name; other isomers of members, such as Bi-210m, are given no value by the directive and have none here. Where a nuclide also has an explicit Part 1 row, that row wins. Potassium-40 is listed on its own at 10 Bq/g. The directive names the U-238 and Th-232 series only, so the U-235 series has no value here, and its members are reported as uncovered. The row the directive prints as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up; the name now denotes a 2.86 second ground state."
   }
  ]
 }

@@ -107,8 +107,8 @@ shipped sets resolve to six distinct tables:
 | StrlSchV Anlage 4 Tabelle 2 | 187 | the nine `StrlSchV_*` sets |
 | EPR 2016 Sch 23 Part 3 Table 3 | 57 | `UK_EPR16_out_of_scope`, `UK_EPR16_norm` |
 | IRR 2017 Sch 7 Part 1 progeny table | 56 | `UK_IRR17_notification`, `UK_IRR17_registration` |
-| EU 2013/59 Annex VII Table A progeny footnote | 36 | `EU_BSS_clearance` |
-| IAEA GSR Part 3 Table I.2 progeny footnote | 36 | `IAEA_GSR3_clearance` |
+| EU 2013/59 Annex VII Table A progeny footnote, plus 5 natural series members | 41 | `EU_BSS_clearance` |
+| IAEA GSR Part 3 Table I.2 progeny footnote, plus 7 natural chain members | 43 | `IAEA_GSR3_clearance` |
 | EPR 2016 Sch 23 Part 6 Table 8 | 30 | `UK_EPR16_exempt_material` |
 | IRR 2017 Sch 7 Part 2 progeny table | 4 | `UK_IRR17_natural` |
 | none | 0 | `Fetter`, `NRC_long`, `NRC_short_A`, `NRC_short_B`, `NRC_short_C`, `UK_LLW`, `UK_VLLW` |
@@ -134,7 +134,8 @@ for key, names in sorted(groups.items(), key=lambda kv: -len(kv[0])):
 187 parents  StrlSchV_exemption_activity, StrlSchV_incineration_100, StrlSchV_incineration_1000, StrlSchV_landfill_100, StrlSchV_landfill_1000, StrlSchV_metal_recycling, StrlSchV_rubble, StrlSchV_soil, StrlSchV_unrestricted
  57 parents  UK_EPR16_norm, UK_EPR16_out_of_scope
  56 parents  UK_IRR17_notification, UK_IRR17_registration
- 36 parents  EU_BSS_clearance, IAEA_GSR3_clearance
+ 43 parents  IAEA_GSR3_clearance
+ 41 parents  EU_BSS_clearance
  30 parents  UK_EPR16_exempt_material
   4 parents  UK_IRR17_natural
   0 parents  Fetter, NRC_long, NRC_short_A, NRC_short_B, NRC_short_C, UK_LLW, UK_VLLW
@@ -540,24 +541,47 @@ is a statement about how long-lived the radionuclides are, and with none present
 there is nothing for it to be true of; returning `True` would force `clearable`
 regardless of the index.
 
-## The EU natural series expansion
+## The EU and IAEA natural series values
 
 EU 2013/59 Annex VII Table A Part 2 gives a single value for a whole natural
 decay series, "for naturally occurring radionuclides in solid materials in
 secular equilibrium with their progeny", rather than a value per nuclide. The
 U-238 and Th-232 series each get 1 Bq/g, and K-40 is listed on its own at
-10 Bq/g.
+10 Bq/g. IAEA GSR Part 3 Table I.3 says the same thing another way: 1 Bq/g for
+"each radionuclide in the uranium decay chain or the thorium decay chain".
 
-A value attached to a series head cannot be looked up by nuclide, so it is
-expanded across the series members when the data is built. Membership is walked
-from the IAEA Nuclear Data Section decay mode table by `tools/_series.py`,
-following alpha, beta and electron capture branches, rather than being written
-out by hand. Where a nuclide also has an explicit Part 1 row, the Part 1 row
-wins, because an explicit row is more specific than a whole-series value.
+Neither is a sum over the chain. Ore with every member of the U-238 series at
+0.5 Bq/g has each radionuclide at half the value, and is at half the value. A
+set that gave each of the fourteen members its own 1 Bq/g row and added the
+fractions up would score it 7.
 
-The IAEA set carries the same natural nuclides from its own Table I.3, so the
-EU and IAEA sets in this package hold the same 287 nuclides, and all 287 values
-are identical.
+So the value is held as a [whole-chain row](#whole-chain-rows-are-selected-when-the-chain-is-present),
+`U238_sec` and `Th232_sec`, with the rest of the series as its progeny in
+`secular_equilibrium_sec`. A series in equilibrium is charged once, against its
+head, and its progeny are accounted for up to the head's activity. Anything
+above what the head supports stays in the sum.
+
+A series is not always whole, so each member also carries the value as a plain
+row. Radium-bearing scale has no uranium for its radium to be accounted for by,
+and without a row of its own Ra-226 would match nothing. A long-lived member
+present on its own still has its short-lived progeny with it, so it accounts
+for those, down to the next member longer lived than a year: Ra-226 for Rn-222
+to Po-214, Pb-210 for Bi-210 and Po-210. Those lists are added to
+`secular_equilibrium`. They match the progeny rows the UK tables publish for
+the same nuclides.
+
+Membership is walked from the IAEA Nuclear Data Section decay mode table by
+`tools/_series.py`, following alpha, beta and electron capture branches, rather
+than being written out by hand. Where a nuclide also has an explicit Part 1
+row, the Part 1 row wins, because an explicit row is more specific than a
+whole-series value.
+
+The two sets differ in one respect. The directive names the U-238 and Th-232
+series, so `EU_BSS_clearance` has no value for the U-235 series and reports its
+members as uncovered. The IAEA wording is "the uranium decay chain", and Table
+I.2 leaves out U-235 and its progeny as being of natural origin just as it does
+U-238, so `IAEA_GSR3_clearance` reads it as both natural uranium chains and
+carries a `U235_sec` row as well. Everything else the two share is identical.
 
 ```python
 from radiological_material_clearance_finder import Material, clearance_index
@@ -580,22 +604,21 @@ for name in ("EU_BSS_clearance", "IAEA_GSR3_clearance"):
 ```
 
 ```text
-EU_BSS_clearance       index     0.7  clearable=True   nuclides in sum 14  uncovered  0  uncovered_fraction 0%
-IAEA_GSR3_clearance    index     0.7  clearable=True   nuclides in sum 14  uncovered  0  uncovered_fraction 0%
+EU_BSS_clearance       index    0.05  clearable=True   nuclides in sum  1  uncovered  0  uncovered_fraction 0%
+IAEA_GSR3_clearance    index    0.05  clearable=True   nuclides in sum  1  uncovered  0  uncovered_fraction 0%
 ```
 
-!!! danger "The IAEA result is the failure mode this page is about"
-    `IAEA_GSR3_clearance` returns an index of exactly zero and `clearable` is
-    `True`, for a material that is entirely radioactive. The shipped IAEA set
-    carries GSR Part 3 Schedule I **Table I.2** only, which covers artificial
-    radionuclides. The natural series values in Table I.3 are not included, so
-    not one of these 14 nuclides has a limit and all of the activity sits in
-    `uncovered`. The 100% `uncovered_fraction` is the only signal that the zero
-    is meaningless.
+The single nuclide in the sum is U-238, charged against its whole-chain row.
+The other thirteen are in `excluded`, each with U-238 named as the parent that
+accounts for it.
 
-This is a limitation of the shipped data rather than of the regulation. For
-natural material use `EU_BSS_clearance`, which carries the expanded Part 2
-values, or the UK natural sets `UK_IRR17_natural` and `UK_EPR16_norm`.
+!!! warning "Out of equilibrium, the members are added up"
+    The whole-chain row is earned by the long-lived members being present at
+    something like the head's activity. Where they are not, each long-lived
+    member present is a term of its own: radium scale with Ra-226 and Pb-210
+    both at 0.5 Bq/g scores 1.0, not 0.5. That is the summation rule applied to
+    nuclides present independently of each other, and it is the conservative
+    reading of "each radionuclide".
 
 ## What is and is not verified
 
@@ -604,8 +627,8 @@ package, so the state of verification is stated plainly.
 
 **Machine-to-machine agreement is good.** The US sets agree with
 `openmc.Material.waste_disposal_rating` to floating point round-off across 24
-tests in CI. The IAEA PDF extraction and the EU XHTML parse agree on all 287
-values they have in common, having been derived by completely independent paths.
+tests in CI. The IAEA PDF extraction and the EU XHTML parse agree on all 257
+per-nuclide values they have in common, having been derived by completely independent paths.
 All 81 Fetter lower bounds match the 1990 paper. The five regulatory tables
 re-derived from live sources match the committed data.
 

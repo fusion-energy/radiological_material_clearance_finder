@@ -1127,8 +1127,41 @@
      "Po212"
     ]
    },
+   "secular_equilibrium_sec": {
+    "Th232": [
+     "Ac228",
+     "Bi212",
+     "Pb212",
+     "Po212",
+     "Po216",
+     "Ra224",
+     "Ra228",
+     "Rn220",
+     "Th228",
+     "Tl208"
+    ],
+    "U238": [
+     "At218",
+     "Bi210",
+     "Bi214",
+     "Pa234",
+     "Pa234_m1",
+     "Pb210",
+     "Pb214",
+     "Po210",
+     "Po214",
+     "Po218",
+     "Ra226",
+     "Rn218",
+     "Rn222",
+     "Th230",
+     "Th234",
+     "Tl210",
+     "U234"
+    ]
+   },
    "source": "Ionising Radiations Regulations 2017, Schedule 7, Part 2 column 2",
-   "notes": "Applies to naturally occurring radionuclides that are not processed for their radioactive, fissile or fertile properties, whether or not they are in secular equilibrium with their progeny.",
+   "notes": "Applies to naturally occurring radionuclides that are not processed for their radioactive, fissile or fertile properties, whether or not they are in secular equilibrium with their progeny. U-238 and Th-232 are given only as sec rows, the value for the head with its whole series in equilibrium. The regulation does not enumerate the series, so the progeny in secular_equilibrium_sec are walked from the IAEA decay mode table, with Pa-234m as the only isomer.",
    "jurisdiction": "UK",
    "units": "Bq/g",
    "url": "https://www.legislation.gov.uk/uksi/2017/1075/schedule/7",

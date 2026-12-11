@@ -271,6 +271,28 @@ fn metal_and_dynamic_rows() {
 }
 
 #[test]
+fn a_mass_alone_does_not_make_a_radioactive_nuclide_stable() {
+    let data = DecayData::shared_default();
+    // ENDF/B-VIII.0 has no evaluation; the Livechart table has 2.8 minutes.
+    assert_eq!(data.half_life("Os197").unwrap(), Some(168.0));
+    // Radioactive, with a mass and no measured half-life.
+    for name in ["W193", "Ir200", "Am228", "Pb216"] {
+        let error = data.half_life(name).unwrap_err().to_string();
+        assert!(error.contains("no half-life has been measured"), "{error}");
+        assert!(!data.knows(name).unwrap());
+        assert!(data.atomic_mass(name).is_ok());
+        let stable = data.with_overrides([(name, None)]).unwrap();
+        assert_eq!(stable.half_life(name).unwrap(), None);
+        let given = data.with_overrides([(name, Some(60.0))]).unwrap();
+        assert_eq!(given.half_life(name).unwrap(), Some(60.0));
+    }
+    // Stable, and observationally stable as ENDF/B-VIII.0 has it.
+    for name in ["Fe56", "Xe136", "Ta180_m1"] {
+        assert_eq!(data.half_life(name).unwrap(), None, "{name}");
+    }
+}
+
+#[test]
 fn nrc_class_rises_with_activity() {
     let bq_per_g = |ci_per_m3: f64| ci_per_m3 * 3.7e10 / (7.87 * 1e6);
     let classes: Vec<NrcWasteClass> = [0.5, 10.0, 1000.0, 1e5]

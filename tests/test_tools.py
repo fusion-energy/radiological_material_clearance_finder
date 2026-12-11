@@ -57,6 +57,100 @@ def test_every_tool_imports_against_the_installed_package(name):
     assert result.returncode == 0, result.stderr[-600:]
 
 
+@pytest.fixture(scope="module")
+def tool():
+    """Import a builder by name, with tools/ on the path as when it is run."""
+    sys.path.insert(0, str(TOOLS))
+    try:
+        yield importlib.import_module
+    finally:
+        sys.path.remove(str(TOOLS))
+
+
+LIVECHART_HEADER = (
+    "z,n,symbol,abundance,half_life,operator_hl,half_life_sec,"
+    "decay_1,decay_1_%,decay_2,decay_2_%,decay_3,decay_3_%"
+)
+
+
+def test_a_bound_on_a_half_life_is_not_a_measured_half_life(tool):
+    """GT 300 ns says a nuclide reached the detector, not how long it lives."""
+    data = tool("build_decay_data")
+    rows = [
+        LIVECHART_HEADER,
+        "26,30,Fe,91.754,STABLE,,,,,,,,",
+        "76,121,Os,,2.8,,168,B-,100,,,,",
+        "82,134,Pb,,300,GT,3e-07,B-,,,,,",
+        "74,119,W,,,,,B-,100,,,,",
+        "54,82,Xe,8.857,2.165E21,,6.83e28,2B-,100,,,,",
+        "52,78,Te,34.08,0.79E+21,GT,2.49e28,2B-,,,,,",
+    ]
+    livechart = data.parse_livechart("\n".join(rows))
+    assert {name: entry["kind"] for name, entry in livechart.items()} == {
+        "Fe56": "stable", "Os197": "measured", "Pb216": "limit", "W193": "none",
+        "Xe136": "measured", "Te130": "limit",
+    }
+    masses = dict.fromkeys([*livechart, "Am228", "Co60"], 1.0)
+    filled, unmeasured, stable, observationally_stable = data.close_gap(
+        masses, {"Co60": 1.0}, livechart
+    )
+    assert filled == {"Os197": 168.0}
+    # Am-228 has a mass and is not in the Livechart table at all.
+    assert unmeasured == ["Am228", "Pb216", "W193"]
+    assert stable == ["Fe56"]
+    assert observationally_stable == ["Te130", "Xe136"]
+
+
+def test_a_half_life_override_must_agree_with_the_livechart_table(tool):
+    data = tool("build_decay_data")
+    value = data.OVERRIDES["Fe60"]["half_life_s"]
+    half_lives = {"Fe60": 4.73364e13}
+    record = data.apply_overrides(half_lives, {"Fe60": {"kind": "measured", "seconds": value}})
+    assert half_lives["Fe60"] == value
+    assert record["Fe60"]["endf_b8_0_half_life_s"] == 4.73364e13
+    with pytest.raises(SystemExit, match="override for Fe60"):
+        data.apply_overrides(
+            {"Fe60": 4.73364e13}, {"Fe60": {"kind": "measured", "seconds": 4.73364e13}}
+        )
+
+
+def test_an_alpha_branch_with_no_intensity_defers_to_the_chain(tool):
+    """Tl-186 is listed as the bare letter A, which was read as 100 percent."""
+    modes = tool("build_decay_modes")
+    rows = [
+        LIVECHART_HEADER,
+        "81,105,Tl,,3.4,,3.4,A,,,,,",
+        "83,129,Bi,,60.55,,3633,B-,64.06,A,35.94,,",
+        "105,154,Db,,0.51,,0.51,A,,,,,",
+        "97,136,Bk,,21,,21,EC+B+,,A,,,",
+        "38,52,Sr,,28.9,,9.1e8,B-,100,,,,",
+        "82,120,Pb,,52.5E+3,,1.66e12,EC,100,A,1,,",
+        "84,138,Po,,550,,550,,,,,,",
+    ]
+    quantified, inferred, no_alpha = modes.parse("\n".join(rows))
+    assert quantified == {"Bi212": pytest.approx(0.3594), "Pb202": pytest.approx(0.01)}
+    assert inferred == {"Tl186": 1.0, "Db259": 1.0}
+    assert no_alpha == {"Sr90"}
+    half_lives = dict.fromkeys(
+        ["Tl186", "Bi212", "Db259", "Bk233", "Sr90", "Pb202", "Po222", "Cs137"], 1.0
+    )
+    chain = {"Tl186": 6e-5, "Bi212": 0.36, "Cs137": 0.0, "Pb202": 0.0}
+    values, from_livechart, from_chain, uncovered = modes.combine(
+        quantified, inferred, no_alpha, chain, half_lives
+    )
+    assert values == {
+        "Bi212": pytest.approx(0.3594),  # a stated intensity comes first
+        "Tl186": 6e-5,                   # no intensity, so the chain decides
+        "Db259": 1.0,                    # and the remainder where it cannot
+        "Sr90": 0.0, "Cs137": 0.0,
+        "Pb202": 0.0,                    # an upper limit, set by OVERRIDES
+    }
+    assert from_livechart == ["Bi212", "Db259", "Sr90"]
+    assert from_chain == ["Tl186"]
+    assert uncovered == ["Bk233", "Po222"]
+    assert set(uncovered) <= set(modes.UNQUANTIFIED)
+
+
 def test_superscripts_become_exponents_whatever_tag_marks_them(tables):
     """Flattening the tag turns 10^2 into 102, a plausible and wrong limit."""
     assert tables.clean("10<Superior>2</Superior>") == "10^2"

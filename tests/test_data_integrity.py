@@ -524,9 +524,137 @@ def test_every_radioactive_nuclide_has_an_explicit_alpha_entry():
     half_lives = json.loads((data_dir / "half_life.json").read_text())["values"]
     alpha = json.loads((data_dir / "alpha_fraction.json").read_text())
     missing = sorted(set(half_lives) - set(alpha["values"]))
-    assert missing == []
+    # Five nuclides ENDF/B does not evaluate have a measured half-life and no
+    # usable decay mode in the Livechart table. They are left out on purpose,
+    # so that they count against both limits, and the table names them.
+    assert missing == sorted(alpha["_unquantified"])
+    assert missing == ["Bk233", "Db266", "Db268", "F13", "Po222"]
     assert all(0.0 <= value <= 1.0 for value in alpha["values"].values())
     assert alpha["_chain"], "the table does not record which chain supplied the isomers"
+
+
+def _decay_tables():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    data_dir = root / "crates" / "radiological-material-clearance-finder" / "data"
+    return (
+        json.loads((data_dir / "half_life.json").read_text()),
+        json.loads((data_dir / "atomic_mass.json").read_text())["values"],
+        json.loads((root / "tests" / "data" / "stable_nuclides.json").read_text()),
+    )
+
+
+def test_a_mass_with_no_half_life_means_stable_only_for_a_stable_nuclide():
+    """AME2020 gives a mass to 733 nuclides ENDF/B-VIII.0 has no half-life for.
+
+    The library reads a mass with no half-life as stable, and only about 250 of
+    them are. The other 480 were radioactive nuclides with no activity. Every
+    such nuclide now has to be one the IAEA Livechart table calls stable, or
+    one with a natural abundance that ENDF/B-VIII.0 treats as stable, or be
+    named as radioactive with no measured half-life.
+    """
+    half_life, masses, listed = _decay_tables()
+    values = half_life["values"]
+    unmeasured = set(half_life["unmeasured"])
+    stable = set(listed["stable"])
+    observationally_stable = set(listed["observationally_stable"])
+
+    assert not unmeasured & set(values)
+    assert unmeasured <= set(masses)
+    treated_as_stable = set(masses) - set(values) - unmeasured
+    assert treated_as_stable == stable | observationally_stable
+    assert not stable & observationally_stable
+    assert len(stable) == 243
+    assert sorted(observationally_stable) == [
+        "Ba132", "Ce138", "Ce142", "Cr50", "Eu151", "Os184", "Se82", "Te123",
+        "Te130", "W183", "Xe124", "Xe134", "Xe136", "Zn70",
+    ]
+    assert {"Fe56", "H1", "Pb208", "Au197"} <= stable
+
+    filled = set(half_life["gap_filled"])
+    assert filled <= set(values) and filled <= set(masses)
+    assert len(filled) == 185 and len(unmeasured) == 291
+    # Every one of the 733 is accounted for exactly once.
+    assert len(filled) + len(unmeasured) + len(treated_as_stable) == 733
+    assert len(values) == 3561 + len(filled)
+
+
+@pytest.mark.parametrize(
+    "name, seconds",
+    [("Os197", 168.0), ("Pt203", 22.0), ("Po221", 112.0), ("Rf267", 4680.0)],
+)
+def test_nuclides_endf_does_not_evaluate_take_the_livechart_half_life(name, seconds):
+    data = decay.default_decay_data()
+    assert data.half_life(name) == pytest.approx(seconds)
+    assert data.is_radioactive(name)
+
+
+@pytest.mark.parametrize("name", ["W193", "Ir200", "Am228", "Bk252", "Cs152", "Pb216"])
+def test_a_radioactive_nuclide_with_no_measured_half_life_is_not_stable(name):
+    """It has a mass, which used to make it stable with no activity at all.
+
+    Some have only a bound on the half-life, such as the 300 ns a fragment
+    separator takes, some have none, and some are not in the Livechart table.
+    None of that is a half-life, so the lookup fails and says why.
+    """
+    from radiological_material_clearance_finder import Material
+
+    data = decay.default_decay_data()
+    with pytest.raises(decay.UnknownNuclideError, match="no half-life has been measured"):
+        data.half_life(name)
+    assert not data.knows(name)
+    assert data.atomic_mass(name) > 0.0
+    with pytest.raises(decay.UnknownNuclideError):
+        Material.from_atom_densities({name: 1e-6, "Fe56": 0.08}).activity("Bq/g")
+    # A caller who has a half-life, or grounds to call it stable, can say so.
+    assert data.with_overrides({name: 60.0}).half_life(name) == 60.0
+    assert data.with_overrides({name: None}).half_life(name) is None
+
+
+def test_observationally_stable_nuclides_stay_as_endf_has_them():
+    """Xe-136 has a measured 2e21 year double beta half-life, and no activity
+    any limit could notice. ENDF/B-VIII.0 treats it as stable and so does this,
+    while the long lived nuclides ENDF does evaluate keep its values."""
+    data = decay.default_decay_data()
+    for name in ("Xe136", "Se82", "Te130", "Cr50"):
+        assert data.half_life(name) is None, name
+    year = 365.25 * 86400
+    assert data.half_life("Bi209") / year == pytest.approx(1.9e19, rel=0.1)
+    assert data.half_life("W186") == pytest.approx(5.36e27)
+
+
+def test_only_fe60_departs_from_endf():
+    """ENDF/B-VIII.0 has 1.5e6 years for Fe-60. The current evaluation,
+    NUBASE2020 after Rugel et al. (2009), is 2.62e6 years, and an activity
+    worked out from an atom count with the old value is 1.75 times too high."""
+    half_life, _masses, _listed = _decay_tables()
+    overrides = half_life["_overrides"]
+    assert list(overrides) == ["Fe60"]
+    year = 365.2422 * 86400
+    assert overrides["Fe60"]["endf_b8_0_half_life_s"] / year == pytest.approx(1.5e6, rel=1e-3)
+    assert overrides["Fe60"]["reference"] and overrides["Fe60"]["reason"]
+    assert decay.half_life("Fe60") == overrides["Fe60"]["half_life_s"]
+    assert decay.half_life("Fe60") / year == pytest.approx(2.62e6, rel=1e-9)
+
+
+def test_an_alpha_limit_or_an_unquantified_branch_is_not_read_as_a_value():
+    """The Livechart ground state table prints an upper limit like a value.
+
+    Pb-202 (alpha < 1 percent) and Re-187 (alpha < 0.0001 percent) have no
+    observed alpha decay, and Ra-229 is a beta emitter listed with two 100
+    percent branches. Tl-186 is listed with the bare letter A, which was read
+    as 100 percent; its evaluated branch is 0.006 percent.
+    """
+    data = decay.default_decay_data()
+    for name in ("Pb202", "Re187", "Ra229"):
+        assert data.alpha_fraction(name) == 0.0, name
+    assert data.alpha_fraction("Tl186") == pytest.approx(6.0e-5, rel=1e-3)
+    assert data.alpha_fraction("Tl183") == pytest.approx(0.5)
+    # Measured small branches recorded the same way are kept.
+    assert data.alpha_fraction("Bi210") == pytest.approx(1.32e-6)
+    assert data.alpha_fraction("Ra225") == pytest.approx(2.6e-4)
 
 
 def test_a_nuclide_with_no_alpha_entry_counts_against_both_limits():

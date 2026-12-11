@@ -1,11 +1,11 @@
 # Using it with OpenMC
 
-OpenMC is not a dependency. It is imported inside the two interop functions and
-nowhere else, so installing this package pulls in nothing and every limit set
-works without it.
+OpenMC is not a dependency, and this package never imports it. The two interop
+functions only call methods on the OpenMC objects they are handed, so installing
+this package pulls in nothing and every limit set works without it.
 
 ```python
-from radiological_material_clearance_finder.openmc_interop import from_openmc_material
+from radiological_material_clearance_finder import from_openmc_material
 
 material = from_openmc_material(openmc_material)
 ```
@@ -22,8 +22,7 @@ across where it has them.
 
 ```python
 import openmc.deplete
-from radiological_material_clearance_finder import time_to_clear
-from radiological_material_clearance_finder.openmc_interop import from_depletion_results
+from radiological_material_clearance_finder import from_depletion_results, time_to_clear
 
 results = openmc.deplete.Results("depletion_results.h5")
 series = from_depletion_results(results, material_id=1)
@@ -31,9 +30,61 @@ series = from_depletion_results(results, material_id=1)
 seconds = time_to_clear(series, "StrlSchV_metal_recycling")
 ```
 
-The keys are seconds since the start of the results, and the values are
-`Material` objects. Nothing about the series is special, so a series assembled by
-hand from any other depletion code works identically.
+The keys are cooling times in seconds and the values are `Material` objects.
+Nothing about the series is special, so a series assembled by hand from any
+other depletion code works identically.
+
+### Where the series starts
+
+A depletion normally irradiates and then cools, and only the second part is a
+cooling curve. The material before irradiation has an index of zero, so a series
+that began at the start of the results would either report "clears at time
+zero" or, since the index then climbs during the irradiation, raise
+`IngrowthError`.
+
+So the series starts at the result where the source is switched off for the
+last time, and that result is its time zero: the answer from `time_to_clear` is
+a time after shutdown. The steps with a non-zero source rate are left out.
+
+| The depletion | What you get |
+| --- | --- |
+| Irradiation steps, then steps with a source rate of zero | The cooling steps, timed from shutdown |
+| Several irradiations with pauses between them | The steps after the last irradiation |
+| Decay only, the source never on | Every step, timed from the first |
+| Ends with the source still on | `ValueError`, since there is nothing to build a cooling series from |
+
+Pass `cooling_start` to choose the result that becomes time zero yourself.
+`cooling_start=0` takes the whole history, timed from the start of the results,
+which is what you want for plotting the index through the irradiation and not
+what you want to hand to `time_to_clear`:
+
+```python
+history = from_depletion_results(results, material_id=1, cooling_start=0)
+```
+
+If the depletion has no cooling steps, add some. A handful of zero-source steps
+spaced logarithmically, out to past the time you expect, is enough:
+
+```python
+integrator = openmc.deplete.PredictorIntegrator(
+    operator,
+    timesteps=[2 * 365.25, 1, 9, 90, 900, 9000, 27000],
+    source_rates=[1e19, 0, 0, 0, 0, 0, 0],
+    timestep_units="d",
+)
+```
+
+### Every nuclide is carried across
+
+Each material is read with `StepResult.get_material`, which returns every
+nuclide the depletion tracked. That matters because the depletion chain holds
+many nuclides the neutron cross-section library does not, isomers and
+short-lived activation products among them, and
+`Results.export_to_materials` drops those: it exists to write a transport input,
+where a nuclide without cross sections cannot be used. An index computed from
+its output would be missing their activity, and so too low. Nothing is read from
+the working directory either, so no `materials.xml` or `cross_sections.xml` is
+needed. OpenMC 0.13.2 or newer is required.
 
 ## Cooling time
 
@@ -61,8 +112,11 @@ every CI run. The agreement covers the index, the per-nuclide breakdown and the
 10 CFR 61.55 waste classification, and holds to floating point round-off:
 
 ```text
-tests/test_agreement_openmc.py .......................  24 passed
+tests/test_agreement_openmc.py ........................  24 passed
 ```
+
+`from_depletion_results` is tested separately, in `tests/test_openmc_depletion.py`,
+against a small activation run through `openmc.deplete.IndependentOperator`.
 
 Be clear about what that establishes. It shows that this package's path from an
 inventory to a specific or volumetric activity, and its sum of fractions, match

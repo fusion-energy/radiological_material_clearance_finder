@@ -178,7 +178,17 @@ impl Material {
             if value.is_infinite() {
                 return Err(Error::Invalid(format!("amount for {name} is infinite")));
             }
-            *amounts.entry(name).or_insert(0.0) += value;
+            let entry = amounts.entry(name).or_insert(0.0);
+            *entry += value;
+            // Two spellings of one nuclide are summed, and two finite amounts
+            // can still overflow, which would carry an infinite index through
+            // every result.
+            if entry.is_infinite() {
+                return Err(Error::Invalid(format!(
+                    "the amounts given for {} sum to infinity",
+                    nuclide::normalise(raw.as_ref())?
+                )));
+            }
         }
         Ok(Material {
             name: String::new(),
@@ -364,51 +374,67 @@ impl Material {
 
     /// Total mass in grams.
     ///
-    /// An error if the material carries only relative amounts, such as atom
-    /// densities or mass fractions, with no volume to scale them by, or if its
-    /// absolute amounts and its density times volume disagree by more than one
-    /// percent.
+    /// An error if the material carries only relative amounts with nothing to
+    /// scale them by (atom densities need a volume, mass fractions and an
+    /// assay need a density and a volume), or if its absolute amounts and its
+    /// density times volume disagree by more than one percent.
     pub fn mass(&self) -> Result<f64> {
         let from_atoms = if self.absolute() {
             Some(self.relative_mass()?)
         } else {
             None
         };
+        // `density` has already refused a declared density that contradicts
+        // absolute amounts, so where both routes exist they agree.
         let from_volume = match (self.density()?, self.volume) {
             (Some(d), Some(v)) => Some(d * v),
             _ => None,
         };
         match (from_atoms, from_volume) {
-            (Some(a), Some(v)) => {
-                // Over-determined. Disagreement means the density and the
-                // inventory describe different materials, and silently
-                // preferring either would put the total activity out by
-                // whatever the ratio happens to be.
-                if (a - v).abs() > 0.01 * a.max(v) {
-                    return Err(Error::Invalid(format!(
-                        "this material is over-determined and inconsistent: the atom \
-                         amounts weigh {} g, but density times volume gives {} g. Drop \
-                         whichever of the two is not meant to describe this material.",
-                        g(a, 6),
-                        g(v, 6)
-                    )));
-                }
-                Ok(a)
-            }
-            (Some(a), None) => Ok(a),
+            (Some(a), _) => Ok(a),
             (None, Some(v)) => Ok(v),
-            (None, None) => Err(Error::InsufficientData(
-                "total mass is unknown. This material holds relative amounts, so give \
-                 it a volume, or build it from atom counts or masses."
-                    .into(),
-            )),
+            (None, None) => {
+                // Say what is actually missing. A volume alone scales atom
+                // densities, whose mass density is known, but not mass
+                // fractions or an assay, which need a density as well.
+                let missing = match (self.basis, self.density.is_some(), self.volume.is_some()) {
+                    (Basis::AtomDensities, _, _) => "give it a volume",
+                    (_, true, false) => "give it a volume to go with its density",
+                    (_, false, true) => "give it a density to go with its volume",
+                    _ => "give it a density and a volume",
+                };
+                Err(Error::InsufficientData(format!(
+                    "total mass is unknown. This material holds relative amounts, so \
+                     {missing}, or build it from atom counts or masses."
+                )))
+            }
         }
     }
 
     /// The mass density in g/cm3 if it is known or derivable, else `None`.
+    ///
+    /// An error if a declared density disagrees by more than one percent with
+    /// the one absolute amounts and a volume imply.
     fn density(&self) -> Result<Option<f64>> {
-        if self.density.is_some() {
-            return Ok(self.density);
+        if let Some(declared) = self.density {
+            if let (true, Some(volume)) = (self.absolute(), self.volume) {
+                // Over-determined. Disagreement means the density and the
+                // inventory describe different materials, and silently
+                // preferring either would put every volumetric and total
+                // activity out by whatever the ratio happens to be.
+                let from_atoms = self.relative_mass()?;
+                let from_volume = declared * volume;
+                if (from_atoms - from_volume).abs() > 0.01 * from_atoms.max(from_volume) {
+                    return Err(Error::Invalid(format!(
+                        "this material is over-determined and inconsistent: the atom \
+                         amounts weigh {} g, but density times volume gives {} g. Drop \
+                         whichever of the two is not meant to describe this material.",
+                        g(from_atoms, 6),
+                        g(from_volume, 6)
+                    )));
+                }
+            }
+            return Ok(Some(declared));
         }
         match self.basis {
             Basis::AtomDensities => Ok(Some(self.relative_mass()? * ATOMS_PER_BARN_CM)),
@@ -423,7 +449,8 @@ impl Material {
     /// Mass density in g/cm3.
     ///
     /// An error, naming what to supply, if none was given and none can be
-    /// derived.
+    /// derived, or if the one given contradicts absolute amounts and a volume
+    /// by more than one percent.
     pub fn mass_density(&self) -> Result<f64> {
         self.density()?.ok_or_else(|| {
             Error::InsufficientData(
@@ -441,6 +468,14 @@ impl Material {
     /// fractions alike.
     pub fn specific_activities(&self) -> Result<BTreeMap<String, f64>> {
         if self.basis == Basis::SpecificActivities {
+            // An assay that lists nothing is not an assay of a clean material.
+            // It would score zero against every set and read as clearable, so
+            // it is refused the same way an inventory with no mass is.
+            if self.amounts.is_empty() {
+                return Err(Error::InsufficientData(
+                    "material has no nuclides, so there is nothing to assess".into(),
+                ));
+            }
             return Ok(self.amounts.clone());
         }
         let mass = self.relative_mass()?;

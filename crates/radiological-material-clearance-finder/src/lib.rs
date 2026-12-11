@@ -51,7 +51,7 @@ pub use classify::{
     alpha_activity, beta_gamma_activity, nrc_waste_class, uk_waste_category, NrcWasteClass,
     UkCategory, UkWasteCategory,
 };
-pub use cooling::{index_series, time_to_clear};
+pub use cooling::{clearance_series, index_series, time_to_clear};
 pub use decay::{DecayData, AVOGADRO, BECQUEREL_PER_CURIE};
 pub use error::{Error, Result};
 pub use index::{

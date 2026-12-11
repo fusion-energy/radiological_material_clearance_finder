@@ -69,13 +69,29 @@ impl fmt::Display for NrcWasteClass {
 /// results with the rules in paragraphs 61.55(a)(3) to (a)(7). The material
 /// needs a density, since the NRC limits are volumetric. `metal` selects the
 /// activated metal rows.
+///
+/// The regulation words its boundaries two ways. For a single listed nuclide
+/// the test is that its concentration "does not exceed" the tabulated value,
+/// so a concentration exactly at the value is within it. For a mixture,
+/// 61.55(a)(7) asks that the sum of fractions "be less than 1.0", so a sum
+/// exactly at the bound is not. Each table is judged by whichever applies to
+/// the number of its nuclides present.
 pub fn nrc_waste_class(material: &Material, metal: bool) -> Result<NrcWasteClass> {
     let options = ClearanceOptions {
         metal,
         ..ClearanceOptions::default()
     };
-    let index = |name: &str| -> Result<f64> {
-        Ok(clearance_index(material, &*get_limit_set(name)?, options)?.index)
+    // The index against one column, and how many nuclides it is a sum over.
+    let index = |name: &str| -> Result<(f64, usize)> {
+        let result = clearance_index(material, &*get_limit_set(name)?, options)?;
+        Ok((result.index, result.by_nuclide.len()))
+    };
+    let within = |(value, nuclides): (f64, usize), bound: f64| {
+        if nuclides > 1 {
+            value < bound
+        } else {
+            value <= bound
+        }
     };
     let table1 = index("NRC_long")?;
     let table2 = [
@@ -84,26 +100,26 @@ pub fn nrc_waste_class(material: &Material, metal: bool) -> Result<NrcWasteClass
         index("NRC_short_C")?,
     ];
 
-    let by_table2 = |[a, b, c]: [f64; 3]| {
-        if a < 1.0 {
+    let by_table2 = |[a, b, c]: [(f64, usize); 3]| {
+        if within(a, 1.0) {
             NrcWasteClass::A
-        } else if b < 1.0 {
+        } else if within(b, 1.0) {
             NrcWasteClass::B
-        } else if c < 1.0 {
+        } else if within(c, 1.0) {
             NrcWasteClass::C
         } else {
             NrcWasteClass::Gtcc
         }
     };
-    let table1_present = table1 > 0.0;
-    let table2_present = table2.iter().any(|&v| v > 0.0);
+    let table1_present = table1.0 > 0.0;
+    let table2_present = table2.iter().any(|&(v, _)| v > 0.0);
 
     Ok(match (table1_present, table2_present) {
         // 61.55(a)(5)
         (true, true) => {
-            if table1 < 0.1 {
+            if within(table1, 0.1) {
                 by_table2(table2)
-            } else if table1 < 1.0 && table2[2] < 1.0 {
+            } else if within(table1, 1.0) && within(table2[2], 1.0) {
                 NrcWasteClass::C
             } else {
                 NrcWasteClass::Gtcc
@@ -111,9 +127,9 @@ pub fn nrc_waste_class(material: &Material, metal: bool) -> Result<NrcWasteClass
         }
         // 61.55(a)(3)
         (true, false) => {
-            if table1 < 0.1 {
+            if within(table1, 0.1) {
                 NrcWasteClass::A
-            } else if table1 < 1.0 {
+            } else if within(table1, 1.0) {
                 NrcWasteClass::C
             } else {
                 NrcWasteClass::Gtcc

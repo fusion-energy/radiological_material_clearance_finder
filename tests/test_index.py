@@ -422,3 +422,182 @@ def test_non_finite_limits_are_rejected(bad):
     """An infinite limit divides every activity to nothing, reading as no limit."""
     with pytest.raises(ValueError, match="positive and finite"):
         LimitSet(name="TOY_INF", label="toy", units="Bq/g", limits={"Co60": bad})
+
+
+# ----------------------------------------------------------------------
+# whole chain values, and which parents may account for daughters
+# ----------------------------------------------------------------------
+
+LONG_LIVED_U238_CHAIN = ("U238", "U234", "Th230", "Ra226", "Pb210", "Po210")
+
+
+def test_a_trace_of_a_chain_member_does_not_select_the_whole_chain_limit():
+    """U-238sec is for U-238 in equilibrium with its chain, not for U-238 near U-234.
+
+    A trace of U-234 used to move U-238 from 1 Bq/g to 0.01 Bq/g and the index
+    from 0.5 to 50.
+    """
+    alone = clearance_index(
+        Material.from_specific_activities({"U238": 0.5}), "UK_EPR16_out_of_scope"
+    )
+    trace = clearance_index(
+        Material.from_specific_activities({"U238": 0.5, "U234": 1e-9}),
+        "UK_EPR16_out_of_scope",
+    )
+    assert alone.limits_used["U238"] == trace.limits_used["U238"] == 1.0
+    assert trace.index == pytest.approx(alone.index, rel=1e-6)
+    assert trace.excluded == {}
+
+
+def test_separated_uranium_is_assessed_on_the_plus_row_and_its_own_u234_row():
+    result = clearance_index(
+        Material.from_specific_activities({"U238": 0.5, "U234": 0.5}),
+        "UK_EPR16_out_of_scope",
+    )
+    assert result.limits_used["U238"] == 1.0
+    assert "U234" in result.limits_used
+    assert result.excluded == {} and result.uncovered == {}
+    assert result.index == pytest.approx(0.5 + 0.5 / result.limits_used["U234"])
+
+
+def test_the_whole_chain_limit_applies_once_the_long_lived_members_are_there():
+    """The short lived members follow within days and need not be listed."""
+    ore = Material.from_specific_activities(dict.fromkeys(LONG_LIVED_U238_CHAIN, 0.5))
+    result = clearance_index(ore, "UK_EPR16_out_of_scope")
+    assert result.limits_used["U238"] == 0.01
+    assert result.index == pytest.approx(50.0)
+    assert set(result.excluded) == set(LONG_LIVED_U238_CHAIN) - {"U238"}
+
+
+def test_the_whole_chain_limit_stays_where_a_member_would_go_unassessed():
+    """Falling back to the "+" row must not drop a chain member from the sum."""
+
+    def chain_set(**rows):
+        return LimitSet(
+            name="TOY_CHAIN", label="toy", units="Bq/g",
+            limits={"U238": 1.0, "U238_sec": 0.01, **rows},
+            secular_equilibrium={"U238": ("Th234",)},
+            secular_equilibrium_sec={"U238": ("Th234", "U234", "Ra226")},
+        )
+
+    material = Material.from_specific_activities({"U238": 1.0, "U234": 0.01})
+    own_row = clearance_index(material, chain_set(U234=1.0))
+    assert own_row.limits_used["U238"] == 1.0
+    assert own_row.index == pytest.approx(1.01)
+
+    no_row = clearance_index(material, chain_set())
+    assert no_row.limits_used["U238"] == 0.01
+    assert set(no_row.excluded) == {"U234"}
+    assert no_row.uncovered == {}
+
+
+@pytest.mark.parametrize("default_limit", [None, 0.01])
+def test_an_unlimited_parent_accounts_for_nothing_even_under_a_catch_all(default_limit):
+    """With a catch-all the daughter used to be excluded and the index zero."""
+    limits = LimitSet(
+        name="TOY_UNLIM_DEFAULT", label="toy", units="Bq/g",
+        limits={"Y90": 1.0}, unlimited=("Sr90",), default_limit=default_limit,
+        secular_equilibrium={"Sr90": ("Y90",)},
+    )
+    result = clearance_index(
+        Material.from_specific_activities({"Sr90": 1e6, "Y90": 1e6}), limits
+    )
+    assert result.excluded == {}
+    assert result.index == pytest.approx(1e6)
+    assert result.unlimited == ("Sr90",)
+
+
+@pytest.mark.parametrize("middle", ["Rb86", "Zr95"])
+def test_an_excluded_nuclide_cannot_exclude_others_whatever_its_name(middle):
+    """Sr-90 covers the middle nuclide, which covers Y-90; Sr-90 does not list Y-90.
+
+    One middle nuclide sorts before Sr-90 and one after, which used to decide
+    whether Y-90 dropped out of the index.
+    """
+    limits = LimitSet(
+        name="TOY_NESTED", label="toy", units="Bq/g",
+        limits={"Sr90": 1.0, middle: 1.0, "Y90": 1.0},
+        secular_equilibrium={"Sr90": (middle,), middle: ("Y90",)},
+    )
+    result = clearance_index(
+        Material.from_specific_activities({"Sr90": 10.0, middle: 10.0, "Y90": 10.0}),
+        limits,
+    )
+    assert result.index == pytest.approx(20.0)
+    assert set(result.excluded) == {middle}
+
+
+def test_a_daughter_one_parent_covers_in_full_is_not_also_credited():
+    limits = LimitSet(
+        name="TOY_TWO_PARENTS", label="toy", units="Bq/g",
+        limits={"Sr90": 1.0, "Zr95": 1.0, "Y90": 1.0},
+        secular_equilibrium={"Sr90": ("Y90",), "Zr95": ("Y90",)},
+    )
+    result = clearance_index(
+        Material.from_specific_activities({"Sr90": 10.0, "Zr95": 1.0, "Y90": 10.0}),
+        limits,
+    )
+    assert set(result.excluded) == {"Y90"}
+    assert result.credited == {}
+    assert result.assessed_activity("Y90") == 0.0
+    assert result.index == pytest.approx(11.0)
+
+
+# ----------------------------------------------------------------------
+# what a limit set may hold
+# ----------------------------------------------------------------------
+
+
+def test_a_limit_set_with_no_limits_of_any_kind_is_refused():
+    """It would give every material an index of zero, which reads as clearable."""
+    with pytest.raises(ValueError, match="no limits of any kind"):
+        LimitSet("SITE", "site", "Bq/g")
+    with pytest.raises(ValueError, match="no limits of any kind"):
+        LimitSet("SITE", "site", "Bq/g", limits={}, unlimited=("Co60",))
+    # A catch-all on its own does limit every nuclide.
+    catch_all = LimitSet("SITE", "site", "Bq/g", default_limit=0.01)
+    result = clearance_index(Material.from_specific_activities({"Co60": 1.0}), catch_all)
+    assert result.index == pytest.approx(100.0)
+
+
+def test_a_nuclide_cannot_be_both_limited_and_unlimited():
+    """Unlimited used to win without a word, and the limit was never applied."""
+    with pytest.raises(ValueError, match="Co60 is in both limits and unlimited"):
+        LimitSet("BOTH", "toy", "Bq/g", limits={"Co60": 1.0}, unlimited=("Co-60",))
+
+
+def test_a_set_of_gross_limits_does_not_report_itself_empty():
+    llw = get_limit_set("UK_LLW")
+    assert len(llw) == 2
+    assert llw
+
+
+# ----------------------------------------------------------------------
+# inputs that used to read as clearable
+# ----------------------------------------------------------------------
+
+
+def test_an_empty_assay_is_not_a_clean_material():
+    nothing = Material.from_specific_activities({})
+    with pytest.raises(ValueError, match="no nuclides"):
+        clearance_index(nothing, "UK_EPR16_out_of_scope")
+    assert clearance_indices(nothing) == {}
+    assert clearable_routes(nothing) == []
+    # A measured zero is a statement about the material, and does clear.
+    assert clearance_index(
+        Material.from_specific_activities({"Co60": 0.0}), "UK_EPR16_out_of_scope"
+    ).clearable
+
+
+def test_a_nuclide_with_no_decay_data_keeps_the_material_in_scope():
+    """It cannot be shown to be short lived, whichever nuclide sorts first."""
+    limits = LimitSet(
+        name="TOY_SCOPE_UNKNOWN", label="toy", units="Bq/g",
+        limits={"N16": 1.0, "Co60": 1.0}, min_half_life_scope=100.0,
+    )
+    for others in ({"N16": 1e6}, {"Co60": 1.0}, {}):
+        result = clearance_index(
+            Material.from_specific_activities({"Og296": 1.0, **others}), limits
+        )
+        assert not result.out_of_scope
+        assert result.uncovered == {"Og296": 1.0}

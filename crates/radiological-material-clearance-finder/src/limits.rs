@@ -317,7 +317,9 @@ impl LimitSetData {
 /// * `min_half_life_scope`: half-life in seconds below which, if *every*
 ///   radionuclide present falls under it, the material is outside the
 ///   regulation altogether. A whole-material test, not a per-nuclide filter.
-/// * `threshold`: index at or above which the material fails, normally 1.
+/// * `threshold`: the value the index is compared with, normally 1. A sum of
+///   fractions fails at or above it; a set of gross limits, each worded as
+///   "not exceeding", fails only above it.
 /// * `source`, `url`, `retrieved`, `notes`: provenance.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitSet {
@@ -535,6 +537,47 @@ impl LimitSet {
             }
         }
 
+        let unlimited: Vec<String> = data
+            .unlimited
+            .iter()
+            .map(|n| nuclide::normalise(n))
+            .collect::<Result<_>>()?;
+        // The source cannot both limit a nuclide and place no limit on it.
+        // Unlimited is checked first when the index is built, so the limit
+        // would be dropped without a word and the nuclide would contribute
+        // nothing.
+        for (field, map) in [
+            ("limits", &limits),
+            ("metal_overrides", &metal_overrides),
+            ("limits_per_gram", &limits_per_gram),
+            ("limits_secular_equilibrium", &limits_secular_equilibrium),
+        ] {
+            if let Some(both) = unlimited.iter().find(|n| map.contains_key(*n)) {
+                return Err(Error::Invalid(format!(
+                    "{name}: {both} is in both {field} and unlimited. A nuclide the \
+                     source places no limit on contributes nothing to the index, so the \
+                     limit would be ignored. Keep whichever the source actually says."
+                )));
+            }
+        }
+        // A set that limits nothing gives every material an index of zero,
+        // which reads as clearable. A forgotten `limits` argument or a
+        // misspelt key should fail here rather than there.
+        if limits.is_empty()
+            && gross_limits.is_empty()
+            && limits_per_gram.is_empty()
+            && metal_overrides.is_empty()
+            && limits_secular_equilibrium.is_empty()
+            && data.default_limit.is_none()
+            && data.dynamic_rule.is_none()
+        {
+            return Err(Error::Invalid(format!(
+                "{name}: the set holds no limits of any kind, so every material would \
+                 score an index of zero against it and be reported clearable. Give it \
+                 limits, gross_limits, limits_per_gram or a default_limit."
+            )));
+        }
+
         Ok(LimitSet {
             label: data.label,
             units,
@@ -542,11 +585,7 @@ impl LimitSet {
             gross_limits,
             jurisdiction: data.jurisdiction,
             default_limit: data.default_limit,
-            unlimited: data
-                .unlimited
-                .iter()
-                .map(|n| nuclide::normalise(n))
-                .collect::<Result<_>>()?,
+            unlimited,
             secular_equilibrium: canonical_daughters(&data.secular_equilibrium)?,
             secular_equilibrium_sec: canonical_daughters(&data.secular_equilibrium_sec)?,
             limits_secular_equilibrium,
@@ -628,7 +667,8 @@ impl LimitSet {
     pub fn min_half_life_scope(&self) -> Option<f64> {
         self.min_half_life_scope
     }
-    /// The index value at or above which a material fails.
+    /// The value the index is compared with: a sum of fractions fails at or
+    /// above it, a set of gross limits only above it.
     pub fn threshold(&self) -> f64 {
         self.threshold
     }
@@ -661,22 +701,58 @@ impl LimitSet {
     ///
     /// The `_sec` keys are whole chain variants of a nuclide already counted,
     /// not nuclides of their own, so they are not included.
+    ///
+    /// This is the nuclides the set *names*. A gross limit with no `nuclides`
+    /// list counts every nuclide without naming any, and a catch-all limit
+    /// does the same, so an empty answer here does not mean nothing is
+    /// covered. Ask [`LimitSet::covers`] about one nuclide instead.
     pub fn covered_nuclides(&self) -> BTreeSet<&str> {
         self.limits
             .keys()
             .chain(self.unlimited.iter())
             .chain(self.limits_per_gram.keys())
+            .chain(self.metal_overrides.keys())
+            .chain(self.gross_limits.values().flat_map(|g| g.nuclides.iter()))
             .map(String::as_str)
             .filter(|n| !n.ends_with("_sec"))
             .collect()
     }
 
-    /// The number of nuclides limited, not counting whole chain variants.
-    pub fn len(&self) -> usize {
-        self.limits.keys().filter(|n| !n.ends_with("_sec")).count()
+    /// Whether the set has something to say about a canonical nuclide name.
+    ///
+    /// True for a nuclide the set names, one a gross limit counts, and any
+    /// nuclide at all when the set has a catch-all limit. `UK_LLW` names no
+    /// nuclide and covers every one.
+    pub fn covers(&self, canonical: &str) -> bool {
+        self.default_limit.is_some()
+            || self.covered_nuclides().contains(canonical)
+            || self.gross_limits.values().any(|g| {
+                (g.nuclides.is_empty() || g.nuclides.iter().any(|n| n == canonical))
+                    && !g.exclude.iter().any(|n| n == canonical)
+            })
     }
 
-    /// Whether the set limits no nuclides at all.
+    /// The number of limits the set holds.
+    ///
+    /// For a per-nuclide set that is the nuclides limited, not counting whole
+    /// chain variants. For a set of gross limits it is the number of those,
+    /// two for `UK_LLW`, so that a set which limits every nuclide does not
+    /// report itself as holding nothing.
+    pub fn len(&self) -> usize {
+        self.limits
+            .keys()
+            .chain(self.limits_per_gram.keys())
+            .filter(|n| !n.ends_with("_sec"))
+            .collect::<BTreeSet<_>>()
+            .len()
+            + self.gross_limits.len()
+    }
+
+    /// Whether the set holds no per-nuclide, per-gram or gross limit.
+    ///
+    /// [`LimitSet::new`] refuses a set with no limits of any kind, so this is
+    /// only true of one that relies entirely on its catch-all, metal rows or
+    /// dynamic rule.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -717,18 +793,37 @@ struct Registry {
 
 /// Build limit sets from the JSON form the shipped tables use.
 ///
-/// Keys beginning with an underscore are provenance for the file itself.
-/// Any other unrecognised key is an error: dropping it silently would hide a
-/// build script typo or a field renamed on one side only.
+/// The file is an object with the sets under `sets`. Top level keys beginning
+/// with an underscore are provenance for the file itself and are ignored. Any
+/// other unrecognised key is an error, at the top level and inside a set
+/// alike, underscore or not: dropping it silently would hide a build script
+/// typo or a field renamed on one side only. For the same reason a file with
+/// no `sets`, or an empty one, is an error rather than no sets at all.
 pub fn parse_limit_sets_json(text: &str) -> Result<Vec<LimitSet>> {
-    #[derive(Deserialize)]
-    struct File {
-        #[serde(default)]
-        sets: Vec<LimitSetData>,
+    let invalid =
+        |e: serde_json::Error| Error::Invalid(format!("limit set data is not valid: {e}"));
+    let file: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(text).map_err(invalid)?;
+    let mut sets: Option<Vec<LimitSetData>> = None;
+    for (key, value) in file {
+        if key == "sets" {
+            sets = Some(serde_json::from_value(value).map_err(invalid)?);
+        } else if !key.starts_with('_') {
+            return Err(Error::Invalid(format!(
+                "limit set data is not valid: unknown key '{key}'. The sets belong under \
+                 'sets', and only keys beginning with an underscore are ignored."
+            )));
+        }
     }
-    let file: File = serde_json::from_str(text)
-        .map_err(|e| Error::Invalid(format!("limit set data is not valid: {e}")))?;
-    file.sets.into_iter().map(LimitSet::new).collect()
+    match sets {
+        Some(sets) if !sets.is_empty() => sets.into_iter().map(LimitSet::new).collect(),
+        Some(_) => Err(Error::Invalid(
+            "limit set data is not valid: 'sets' is empty".into(),
+        )),
+        None => Err(Error::Invalid(
+            "limit set data is not valid: there is no 'sets' key".into(),
+        )),
+    }
 }
 
 fn registry() -> &'static RwLock<Registry> {

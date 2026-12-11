@@ -279,3 +279,56 @@ def test_malformed_gross_limits_are_refused(kwargs, message):
     kwargs = {"gross_limits": {"alpha": {"limit": 1.0, "emission": "alpha"}}, **kwargs}
     with pytest.raises(ValueError, match=message):
         LimitSet("bad", "toy", "Bq/g", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "activities, category",
+    [
+        # "Not exceeding": activity exactly at a limit is still inside it.
+        ({"Cs137": UK_HIGH_VOLUME_VLLW_BQ_PER_G}, "VLLW"),
+        ({"Am241": UK_LLW_ALPHA_BQ_PER_G}, "LLW"),
+        ({"Co60": UK_LLW_BETA_GAMMA_BQ_PER_G}, "LLW"),
+        ({"Am241": UK_LLW_ALPHA_BQ_PER_G, "Co60": UK_LLW_BETA_GAMMA_BQ_PER_G}, "LLW"),
+        # And the next representable step above is outside.
+        ({"Cs137": UK_HIGH_VOLUME_VLLW_BQ_PER_G * 1.0001}, "LLW"),
+        ({"Am241": UK_LLW_ALPHA_BQ_PER_G * 1.0001}, "ILW"),
+        ({"Co60": UK_LLW_BETA_GAMMA_BQ_PER_G * 1.0001}, "ILW"),
+    ],
+)
+def test_the_sets_agree_with_uk_waste_category_on_the_boundary(activities, category):
+    """The sets used to fail a material sitting exactly on a limit."""
+    material = steel(activities)
+    assert uk_waste_category(material).category == category
+    assert clearance_index(material, "UK_VLLW").clearable == (category == "VLLW")
+    assert clearance_index(material, "UK_LLW").clearable == (category != "ILW")
+
+
+def unit_density(curies_per_cubic_metre):
+    """At 1 g/cm3, 37000 Bq/g is exactly 1 Ci/m3, so a limit can be hit exactly."""
+    return Material.from_specific_activities(
+        {n: v * 3.7e4 for n, v in curies_per_cubic_metre.items()}, density=1.0
+    )
+
+
+@pytest.mark.parametrize(
+    "curies_per_cubic_metre, expected",
+    [
+        # 61.55(a)(4): a concentration that "does not exceed" the value.
+        ({"Cs137": 1.0}, "Class A"),
+        ({"Cs137": 1.001}, "Class B"),
+        ({"Cs137": 44.0}, "Class B"),
+        ({"Cs137": 4600.0}, "Class C"),
+        # 61.55(a)(7): a mixture's sum of fractions "must be less than 1.0".
+        ({"Cs137": 0.5, "Sr90": 0.02}, "Class B"),
+        ({"Cs137": 0.5, "Sr90": 0.0199}, "Class A"),
+        # 61.55(a)(3): a tenth of the Table 1 value, and the value itself.
+        ({"C14": 0.8}, "Class A"),
+        ({"C14": 0.801}, "Class C"),
+        ({"C14": 8.0}, "Class C"),
+        ({"C14": 8.01}, "GTCC"),
+    ],
+)
+def test_nrc_boundaries_follow_the_wording_of_the_regulation(
+    curies_per_cubic_metre, expected
+):
+    assert nrc_waste_class(unit_density(curies_per_cubic_metre)) == expected

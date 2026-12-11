@@ -154,3 +154,49 @@ def test_from_atom_densities_rejects_a_density_keyword():
     """It derives the density, so a supplied one could only contradict it."""
     with pytest.raises(TypeError, match="derives the mass density"):
         Material.from_atom_densities({"Fe56": 0.0849}, density=7.87)
+
+
+def test_a_contradictory_density_is_refused_for_volumetric_units_too():
+    """`mass` refused it, but Bq/cm3 and Ci/m3 went ahead with the declared density."""
+    # 1000 g in 1 cm3 is not 7.87 g/cm3.
+    material = Material.from_masses(
+        {"Fe56": 1000.0, "Co60": 1e-9}, density=7.87, volume=1.0
+    )
+    for units in ("Bq/cm3", "Bq/m3", "Ci/m3", "Bq", "Ci"):
+        with pytest.raises(ValueError, match="over-determined and inconsistent"):
+            material.activity(units)
+    with pytest.raises(ValueError, match="over-determined and inconsistent"):
+        material.density
+    # Bq/g does not involve the density.
+    assert material.activity("Bq/g") > 0.0
+
+    consistent = Material.from_masses(
+        {"Fe56": 787.0, "Co60": 1e-9}, density=7.87, volume=100.0
+    )
+    assert consistent.density == pytest.approx(7.87)
+
+
+def test_an_unknown_mass_names_what_is_actually_missing():
+    """A material that has a volume was told to "give it a volume"."""
+    fractions = {"Fe56": 0.99, "Co60": 0.01}
+    with pytest.raises(InsufficientDataError, match="give it a density"):
+        Material.from_mass_fractions(fractions, volume=1.0).mass
+    with pytest.raises(InsufficientDataError, match="give it a volume"):
+        Material.from_mass_fractions(fractions, density=7.87).mass
+    with pytest.raises(InsufficientDataError, match="a density and a volume"):
+        Material.from_mass_fractions(fractions).mass
+    with pytest.raises(InsufficientDataError, match="give it a volume"):
+        Material.from_atom_densities({"Fe56": 0.0849}).mass
+
+
+def test_amounts_that_sum_to_infinity_are_rejected():
+    """Each is finite, so the per-entry check passes; the sum is not."""
+    with pytest.raises(ValueError, match="sum to infinity"):
+        Material.from_specific_activities({"Co60": 1e308, "Co-60": 1e308})
+
+
+def test_a_mislabelled_isomer_is_not_given_zero_activity():
+    """Co-60 has no third metastable state, and calling it stable hid the typo."""
+    material = Material({"Fe56": 1e22, "Co60_m3": 1e20})
+    with pytest.raises(decay.UnknownNuclideError):
+        material.specific_activity()

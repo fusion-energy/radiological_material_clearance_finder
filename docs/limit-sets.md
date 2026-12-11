@@ -8,7 +8,7 @@ rule, the NRC the sum of fractions rule, and Fetter calls the answer a waste dis
 rating.
 
 Everything that varies between jurisdictions is therefore data, not code: 24 sets holding
-4706 limit values, loaded from JSON at import time and generated from official sources by
+4732 limit values, loaded from JSON at import time and generated from official sources by
 the scripts in `tools/`. Adding a jurisdiction means adding a file, never an `elif` in the
 calculation.
 
@@ -56,7 +56,7 @@ Its output, pasted verbatim:
 
 | Set | Units | Nuclides | Default | Source |
 | --- | --- | --- | --- | --- |
-| `EU_BSS_clearance` | Bq/g | 291 | none | Council Directive 2013/59/Euratom, Annex VII Table A Part 1 |
+| `EU_BSS_clearance` | Bq/g | 287 | none | Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2 |
 
 ### Germany
 
@@ -76,7 +76,7 @@ Its output, pasted verbatim:
 
 | Set | Units | Nuclides | Default | Source |
 | --- | --- | --- | --- | --- |
-| `IAEA_GSR3_clearance` | Bq/g | 257 | none | IAEA GSR Part 3 (2014), Schedule I, Table I.2 |
+| `IAEA_GSR3_clearance` | Bq/g | 287 | none | IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3 |
 
 ### UK
 
@@ -102,7 +102,7 @@ Its output, pasted verbatim:
 | `NRC_short_C` | Ci/m3 | 3 | none | 10 CFR 61.55 |
 
 ```text
-24 sets, 4706 limit values
+24 sets, 4732 limit values
 ```
 
 The `Nuclides` column counts entries in `limits` only. It excludes `metal_overrides`,
@@ -144,10 +144,10 @@ that have not been processed for their radioactive, fissile or fertile propertie
 
 !!! warning "EPR 2016 and IRR 2017 are not two views of one table"
     IRR 2017 Schedule 7 Part 1 transcribes the EU and IAEA values, and agrees with them
-    almost exactly. EPR 2016 Schedule 23 Table 2 is an independent derivation from a 10
-    microsievert per year dose criterion via Euratom RP 122, and is generally ten times
-    stricter. The comparison further down quantifies this. Do not substitute one for the
-    other.
+    almost exactly. EPR 2016 Schedule 23 Table 2, as substituted by S.I. 2018/428, agrees
+    with them for most artificial nuclides but not all (Cs-137 and C-14 are ten times more
+    lenient, for example), and treats the natural series differently. The comparison
+    further down quantifies this. Do not substitute one for the other.
 
 The **Policy for the Long Term Management of Solid Low Level Radioactive Waste** (Defra,
 DTI and the Devolved Administrations, 2007) is disposal classification. `UK_LLW` is the upper
@@ -226,7 +226,7 @@ rather than from a surface.
 Safety Standards, which serves as both the exemption level for bulk amounts and the
 clearance level. The directive prints the values in kBq/kg, numerically identical to Bq/g.
 
-Table A **Part 2** is the reason this set has 291 entries against the IAEA's 257: it gives a
+Table A **Part 2** gives a
 single value for a whole natural decay series rather than a value per nuclide. The U-238 and
 Th-232 series values of 1 Bq/g are expanded across their members by walking the IAEA decay
 mode data in `tools/_series.py`, and where a nuclide also has an explicit Part 1 row that
@@ -610,10 +610,10 @@ print(s.notes)
 ```text
 UK out of scope concentration, artificial radionuclides in solids
 Environmental Permitting (England and Wales) Regulations 2016, Schedule 23, Part 3 Table 2
-https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23
-retrieved 2026-09-18
+https://www.legislation.gov.uk/uksi/2016/1154/schedule/23
+retrieved 2026-12-11
 units Bq/g | nuclides 282 | default 0.01
-Below these concentrations a substance is not radioactive material or radioactive waste, which is the UK equivalent of clearance. The catch-all of 0.01 Bq/g applies to any artificial radionuclide the table does not list, so unlisted nuclides are limited rather than unregulated. Part 2 paragraph 7 places a substance outside the regulation when none of its radionuclides has a half-life exceeding 100 seconds, which is a test on the whole material. These values are a separate derivation from the exemption values of EU directive 2013/59/Euratom Annex VII, based on a 10 microsievert per year dose criterion via Euratom RP 122 part 1, and are generally ten times stricter, so they are not expected to match EU_BSS_clearance or UK_IRR17_notification.
+Below these concentrations a substance is not radioactive material or radioactive waste, which is the UK equivalent of clearance. The catch-all of 0.01 Bq/g applies to any artificial radionuclide the table does not list, so unlisted nuclides are limited rather than unregulated. Part 2 paragraph 7 places a substance outside the regulation when none of its radionuclides has a half-life exceeding 100 seconds, which is a test on the whole material. The table is the one substituted on 2 May 2018 by S.I. 2018/428, read from the revised text of the regulations and not from the 2016 instrument as made. It is a separate derivation from the values of EU directive 2013/59/Euratom Annex VII Table A, based on a 10 microsievert per year dose criterion via Euratom RP 122 part 1, so it is not expected to match EU_BSS_clearance or UK_IRR17_notification value for value.
 ```
 
 `source` names the instrument and the exact table or column, `url` points at the version the
@@ -804,25 +804,39 @@ print(f"\nEPR16 / IAEA ratio, {len(ratios)} common nuclides: "
 ```
 
 ```text
-IAEA vs EU  :   0 of 257 common values differ
-IAEA vs IRR17:   3 of 257 common values differ
-IAEA vs EPR16: 184 of 257 common values differ
+IAEA vs EU  :   0 of 287 common values differ
+IAEA vs IRR17:  15 of 275 common values differ
+IAEA vs EPR16:  16 of 272 common values differ
+   Bi210: IAEA 1 against IRR17 10
+   K40: IAEA 10 against IRR17 1
    Na24: IAEA 1 against IRR17 0.1
+   Pb210: IAEA 1 against IRR17 0.01
+   Po210: IAEA 1 against IRR17 0.01
    Pt197: IAEA 1000 against IRR17 10
+   Ra226: IAEA 1 against IRR17 0.01
+   Ra228: IAEA 1 against IRR17 0.01
+   Rn220: IAEA 1 against IRR17 0.01
+   Rn222: IAEA 1 against IRR17 0.01
+   Th228: IAEA 1 against IRR17 0.1
+   Th230: IAEA 1 against IRR17 0.1
+   Th232: IAEA 1 against IRR17 0.01
+   Th234: IAEA 1 against IRR17 10
    U240: IAEA 100 against IRR17 0.01
 
-EPR16 / IAEA ratio, 257 common nuclides: min 0.01, median 0.1, max 10
+EPR16 / IAEA ratio, 272 common nuclides: min 0.01, median 1, max 10
 ```
 
 The IAEA and EU sets reached this package by completely separate routes, extraction from the
-IAEA PDF and a parse of the EUR-Lex XHTML, and agree on all 257 values they share, which is
+IAEA PDF and a parse of the EUR-Lex XHTML, and agree on all 287 values they share, which is
 the expected result since the directive adopts the IAEA values. IRR 2017 transcribes the same
-values and differs on three. Two of those, Na-24 and Pt-197, are real differences in the
-transcription. The third is a representation difference: IRR 2017 prints U-240 twice, 0.01
+values and differs on 15 of the 275 it shares. Twelve of those are natural-series nuclides
+and K-40, which IAEA Table I.3 sets at 1 and 10 Bq/g and IRR 2017 treats separately. Two,
+Na-24 and Pt-197, are real differences in the transcription. The last is a representation
+difference: IRR 2017 prints U-240 twice, 0.01
 Bq/g plain and 100 Bq/g marked "+", and this package stores the plain row in `limits` and the
 marked one in `limits_secular_equilibrium`, whereas the IAEA table carries only the
-with-daughters value of 100. The EPR 2016 set differs on 184 of 257 with a median ratio of
-0.1, exactly as its independent derivation from a stricter dose criterion would predict.
+with-daughters value of 100. The EPR 2016 set differs on 16 of the 272 it shares, half of
+them natural-series nuclides, with a median ratio of 1.
 
 Beyond that:
 
@@ -832,7 +846,7 @@ Beyond that:
 * All five regulatory tables re-derived from live sources match the committed data.
 
 !!! danger "Every check above is machine to machine"
-    No human has verified any of these 4706 values against the source regulations. The
+    No human has verified any of these 4732 values against the source regulations. The
     agreement demonstrated here is between independent extractions and between this package
     and other software, which catches transcription slips and parser bugs but cannot catch a
     misreading shared by both paths, a footnote nobody modelled, or a regulation amended

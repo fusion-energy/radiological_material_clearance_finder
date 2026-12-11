@@ -493,9 +493,18 @@ impl PyDecayData {
         for (name, value) in inner.atomic_masses() {
             masses.set_item(name, value)?;
         }
+        let mut stable: Vec<&String> = inner.declared_stable().iter().collect();
+        stable.sort();
         Ok((
-            slf.get_type().into_any(),
-            PyTuple::new(py, [half_lives, masses])?,
+            module.getattr("_decay_data_from_parts")?,
+            PyTuple::new(
+                py,
+                [
+                    half_lives.into_any(),
+                    masses.into_any(),
+                    PyTuple::new(py, stable)?.into_any(),
+                ],
+            )?,
         ))
     }
 
@@ -515,6 +524,21 @@ impl PyDecayData {
             self.inner.atomic_masses().len()
         )
     }
+}
+
+/// Rebuild pickled tables, including the nuclides declared stable.
+#[pyfunction]
+fn _decay_data_from_parts(
+    half_lives: BTreeMap<String, f64>,
+    atomic_masses: BTreeMap<String, f64>,
+    stable: Vec<String>,
+) -> PyResult<PyDecayData> {
+    let data = DecayData::new(half_lives, atomic_masses)
+        .and_then(|d| d.with_overrides(stable.into_iter().map(|name| (name, None))))
+        .py_err()?;
+    Ok(PyDecayData {
+        inner: Arc::new(data),
+    })
 }
 
 /// Return the shared default tables.
@@ -2083,7 +2107,7 @@ impl PyUkWasteCategory {
             c.category.as_str(),
             c.alpha,
             c.beta_gamma,
-            c.tritium_and_c14,
+            c.tritium,
             c.total,
             c.reason.clone(),
         );
@@ -2117,7 +2141,7 @@ fn _rebuild_uk_waste_category(
     category: &str,
     alpha: f64,
     beta_gamma: f64,
-    tritium_and_c14: f64,
+    tritium: f64,
     total: f64,
     reason: String,
 ) -> PyResult<PyUkWasteCategory> {
@@ -2134,7 +2158,7 @@ fn _rebuild_uk_waste_category(
             category,
             alpha,
             beta_gamma,
-            tritium_and_c14,
+            tritium,
             total,
             reason,
         },
@@ -2310,6 +2334,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("BECQUEREL_PER_CURIE", rmcf::BECQUEREL_PER_CURIE)?;
     m.add_class::<PyDecayData>()?;
     m.add_function(wrap_pyfunction!(default_decay_data, m)?)?;
+    m.add_function(wrap_pyfunction!(_decay_data_from_parts, m)?)?;
     m.add_function(wrap_pyfunction!(half_life, m)?)?;
     m.add_function(wrap_pyfunction!(decay_constant, m)?)?;
     m.add_function(wrap_pyfunction!(atomic_mass, m)?)?;

@@ -9,7 +9,7 @@ activation calculation hands you a few hundred nuclides; the regulation hands
 you a table with its own units, its own catch-all rules, its own list of
 daughters a parent already accounts for, and its own idea of what is in scope at
 all. This package implements the arithmetic once and treats all 24 tables
-(4706 limit values) as data, generated from the official sources.
+(4732 limit values) as data, generated from the official sources.
 
 ## Install
 
@@ -118,7 +118,7 @@ print(limits.limits["Co60"], limits.units)
 Metal scrap for recycling
 Strahlenschutzverordnung (StrlSchV) 2018, Anlage 4 Tabelle 1, Spalte 14
 https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html
-2026-09-18
+2026-12-11
 0.6 Bq/g
 ```
 
@@ -179,7 +179,7 @@ therefore carries its own, so no decay chain is assumed on your behalf.
 
 The US sets agree with `openmc.Material.waste_disposal_rating` to floating point
 round-off, all 81 Fetter lower bounds match the 1990 paper, the IAEA PDF
-extraction and the EU XHTML parse agree on all 257 values they have in common by
+extraction and the EU XHTML parse agree on all 287 values they have in common by
 independent routes, and five regulatory tables re-derived from the live sources
 match the committed data. The snippets on these pages are run by the test suite,
 which fails if any of them prints something other than what is shown.

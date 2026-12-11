@@ -719,8 +719,8 @@ print("by_nuclide ", r.by_nuclide)
 excluded    {}
 credited    {'Y90': 0.5}
 defaulted   ('Ba133',)
-limits_used {'Ba133': 0.01, 'Co60': 0.1, 'Sr90': 1.0, 'Y90': 100.0}
-by_nuclide  {'Ba133': 30.0, 'Co60': 0.5, 'Sr90': 0.5, 'Y90': 0.015}
+limits_used {'Ba133': 0.01, 'Co60': 0.1, 'Sr90': 1.0, 'Y90': 1000.0}
+by_nuclide  {'Ba133': 30.0, 'Co60': 0.5, 'Sr90': 0.5, 'Y90': 0.0015}
 ```
 
 Y-90's ratio is 0.015, which is (2.0 - 0.5) / 100 and not 2.0 / 100: the 0.5
@@ -754,7 +754,7 @@ for flag in (True, False):
 
 ```text
 exclude_daughters=True  index 0.5  by_nuclide {'Sr90': 0.5}
-exclude_daughters=False index 0.505  by_nuclide {'Sr90': 0.5, 'Y90': 0.005}
+exclude_daughters=False index 0.5005  by_nuclide {'Sr90': 0.5, 'Y90': 0.0005}
 ```
 
 ### defaulted: the catch-all limit
@@ -1072,8 +1072,8 @@ units          Bq/g
 rows           282
 default_limit  0.01
 source         Environmental Permitting (England and Wales) Regulations 2016, Schedule 23, Part 3 Table 2
-url            https://www.legislation.gov.uk/ukdsi/2016/9780111150184/schedule/23
-retrieved      2026-09-18
+url            https://www.legislation.gov.uk/uksi/2016/1154/schedule/23
+retrieved      2026-12-11
 ```
 
 There is also a `notes` field, which is where a set explains its scope test, its
@@ -1092,7 +1092,7 @@ Being straight about the provenance of the numbers on this page:
   the network at run time.
 - The US sets agree with `openmc.Material.waste_disposal_rating` to floating
   point round-off. The IAEA PDF extraction and the EU XHTML parse agree on all
-  257 values they have in common, by independent paths. All 81 Fetter lower
+  287 values they have in common, by independent paths. All 81 Fetter lower
   bounds match the 1990 paper. Five regulatory tables re-derived from the live
   sources match the committed data.
 - **No human has checked any of it against the source regulations.** All of the

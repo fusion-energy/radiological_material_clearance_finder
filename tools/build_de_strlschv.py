@@ -21,14 +21,20 @@ import ast
 import json
 import re
 import sys
-import urllib.request
-from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from _tables import fetch as _fetch  # noqa: E402
-from _tables import check_regulatory, clean, parse_value, rows  # noqa: E402
+from _tables import (  # noqa: E402
+    Skipped,
+    check_isomer_states,
+    check_regulatory,
+    checkout_half_lives,
+    parse_value,
+    read_nuclide,
+    retrieved_date,
+    rows,
+)
 from radiological_material_clearance_finder import nuclide as nuc  # noqa: E402
 
 URL = "https://www.gesetze-im-internet.de/strlschv_2018/anlage_4.html"
@@ -88,6 +94,119 @@ PATHWAY_NOTE = (
     "Spalten 12 and 13 for building surfaces), which this package does not model "
     "because it works from a bulk inventory rather than a surface."
 )
+
+
+#: First cells that read like a nuclide and are a chemical form of one, which
+#: this package does not model: "C-11 Monoxid, Dioxid", "C-14 Monoxid, Dioxid"
+#: and "S-35 Gas". The plain C-11, C-14 and S-35 rows are read.
+SKIPPED = Skipped("StrlSchV Anlage 4", known=("Monoxid", "Dioxid", "Gas"))
+
+#: Spalte 15, the half-life, is split over the last two cells: value and unit.
+_HALF_LIFE = re.compile(r"^>?\s*([\d.,]+)\s*(?:E\s*([+-]?\d+))?\s*([smhda])$")
+_UNIT_SECONDS = {"s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0, "a": 365.25 * 86400.0}
+
+#: Names re-keyed by `resolve_states`, from the name as parsed to the state the
+#: row's own half-life identifies. Filled once per run from the source.
+STATES: dict[str, str] = {}
+
+
+def name_of(cell: str) -> tuple[str, str | None]:
+    """Read a nuclide name and apply the state corrections in `STATES`."""
+    name, marker = read_nuclide(cell, SKIPPED)
+    return STATES.get(name, name), marker
+
+
+def row_half_life(row: list[str]) -> float | None:
+    """The half-life Tabelle 1 gives for a row, in seconds."""
+    if len(row) < 3:
+        return None
+    match = _HALF_LIFE.match(f"{row[-2]} {row[-1]}".strip())
+    if not match:
+        return None
+    value = float(match.group(1).replace(",", "."))
+    return value * 10.0 ** int(match.group(2) or 0) * _UNIT_SECONDS[match.group(3)]
+
+
+def resolve_states(table: list[list[str]]) -> dict[str, str]:
+    """Use the table's own half-life column to pin down which state a row means.
+
+    Tabelle 1 prints each nuclide's half-life, which settles what a name refers
+    to independently of naming convention. It matters for the few pairs where
+    the convention has changed since the nuclide list was drawn up: the table's
+    "Rh-102" has a half-life of 2.9 years and its "Rh-102m" 207 days, the
+    reverse of current evaluations, and its "Sb-128m" is the 9 hour state that
+    is now the ground state. Keyed by name alone those limits land on the wrong
+    state.
+
+    A row is a candidate when its half-life disagrees with the named state by
+    more than a factor of four and agrees with exactly one other state of the
+    same nuclide to within a factor of two. A candidate is applied only when it
+    is one half of a swap, both states being listed and each carrying the
+    other's half-life, which is what a changed naming convention looks like and
+    leaves nothing to interpretation. A one-sided candidate is printed and left
+    alone: "Sb-128m" is printed with the 9 hour half-life of what is now the
+    ground state, but Tabelle 2 names it as the daughter of the 59 minute
+    Sn-128, which only the 10 minute isomer can be, so the row's half-life and
+    its name cannot both be taken at face value. Anything else that disagrees is
+    printed too, since an evaluation that has merely moved is not a naming
+    problem.
+
+    Returns:
+        ``{name as parsed: name of the state the half-life identifies}``.
+    """
+    half_lives = checkout_half_lives()
+    rekeyed: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    labels: dict[str, tuple] = {}
+    one_sided = []
+    unverified = []
+    checked = 0
+    for row in table:
+        if not row:
+            continue
+        try:
+            name, _ = read_nuclide(row[0])
+        except nuc.NuclideNameError:
+            continue
+        published = row_half_life(row)
+        if published is None:
+            continue
+        checked += 1
+        ours = half_lives.get(name)
+        if ours is not None and 0.25 <= ours / published <= 4.0:
+            continue
+        base = name.split("_m")[0]
+        matches = [
+            state for state in (base, f"{base}_m1", f"{base}_m2")
+            if state != name and state in half_lives
+            and 0.5 <= half_lives[state] / published <= 2.0
+        ]
+        if len(matches) == 1:
+            candidates[name] = matches[0]
+            labels[name] = (row[0], published, ours)
+        else:
+            unverified.append((row[0], published, ours))
+    for name, target in candidates.items():
+        if candidates.get(target) == name:
+            rekeyed[name] = target
+        else:
+            label, published, ours = labels[name]
+            one_sided.append((label, target, published, ours))
+    if checked < 700:
+        raise SystemExit(
+            f"only {checked} rows of Tabelle 1 carried a readable half-life in "
+            f"Spalte 15, so the state check did not run on most of the table"
+        )
+    print(f"Spalte 15 half-lives checked for {checked} rows, {len(rekeyed)} re-keyed "
+          f"to the state the half-life identifies: {rekeyed}")
+    for label, target, published, ours in one_sided:
+        print(f"    {label}: the table gives {published:.3g} s, which is {target} and "
+              f"not the state named ({'no half-life' if ours is None else f'{ours:.3g} s'}). "
+              f"Not a swap, so left as named; check it against the source.")
+    for label, published, ours in unverified:
+        print(f"    {label}: the table gives {published:.3g} s, the decay data "
+              f"{'nothing' if ours is None else f'{ours:.3g} s'}, and no other state matches")
+    return rekeyed
 
 
 #: gesetze-im-internet.de serves ISO-8859-1, and decoding it as UTF-8 fails on
@@ -199,7 +318,7 @@ def parse_limits(table: list[list[str]], spalte: int, label: str) -> tuple[dict,
         if not row or len(row) <= column:
             continue
         try:
-            name, marker = nuc.parse_regulatory(row[0])
+            name, marker = name_of(row[0])
         except nuc.NuclideNameError:
             continue
         value = parse_value(row[column])
@@ -231,7 +350,7 @@ def parse_daughters(table: list[list[str]]) -> dict[str, list[str]]:
         if len(row) < 2:
             continue
         try:
-            parent, _ = nuc.parse_regulatory(row[0])
+            parent, _ = name_of(row[0])
         except nuc.NuclideNameError:
             continue
         names = []
@@ -240,7 +359,7 @@ def parse_daughters(table: list[list[str]]) -> dict[str, list[str]]:
             if not piece:
                 continue
             try:
-                child, _ = nuc.parse_regulatory(piece)
+                child, _ = name_of(piece)
             except nuc.NuclideNameError:
                 continue
             if child not in names:
@@ -256,7 +375,7 @@ def check_markers_have_daughters(table: list[list[str]], daughters: dict) -> Non
         if not row:
             continue
         try:
-            name, marker = nuc.parse_regulatory(row[0])
+            name, marker = name_of(row[0])
         except nuc.NuclideNameError:
             continue
         if marker == "+" and name not in daughters:
@@ -307,6 +426,20 @@ def main() -> None:
     main_table, daughter_table = find_tables(document)
     check_column_numbering(main_table)
     check_column_headings(main_table)
+    STATES.update(resolve_states(main_table))
+
+    def retrieved(name: str) -> str:
+        return retrieved_date(DATA / "de_strlschv.json", name, downloaded=args.cached is None)
+
+    state_note = (
+        " Tabelle 1 prints each nuclide's half-life, and where that identifies a "
+        "different state from the one the name now denotes the limit is keyed to "
+        "the state the half-life identifies: "
+        + ", ".join(f"{old} as printed is {new}" for old, new in sorted(STATES.items()))
+        + "."
+        if STATES
+        else ""
+    )
 
     daughters = parse_daughters(daughter_table)
     check_markers_have_daughters(main_table, daughters)
@@ -338,8 +471,8 @@ def main() -> None:
                 "threshold": 1.0,
                 "source": f"{CITATION}, Spalte {spalte}",
                 "url": URL,
-                "retrieved": date.today().isoformat(),
-                "notes": f"German column heading: {german}. {PATHWAY_NOTE}",
+                "retrieved": retrieved(name),
+                "notes": f"German column heading: {german}. {PATHWAY_NOTE}{state_note}",
             }
         )
         print(f"{name:28} Spalte {spalte:2}  {len(limits):4} limits")
@@ -357,17 +490,21 @@ def main() -> None:
             "threshold": 1.0,
             "source": f"{CITATION}, Spalte {EXEMPTION_SPALTE}",
             "url": URL,
-            "retrieved": date.today().isoformat(),
+            "retrieved": retrieved("StrlSchV_exemption_activity"),
             "notes": (
                 "A limit on total activity rather than concentration, so the "
                 "material needs an absolute mass or volume for this to be "
                 "evaluated. The regulation applies the exemption when either this "
-                "or the Spalte 3 concentration limit is met."
+                "or the Spalte 3 concentration limit is met." + state_note
             ),
         }
     )
     print(f"{'StrlSchV_exemption_activity':28} Spalte {EXEMPTION_SPALTE:2}  {len(exemption):4} limits")
     print(f"Tabelle 2: {len(daughters)} parent nuclides")
+
+    SKIPPED.report()
+    for entry in sets:
+        check_isomer_states(entry["limits"], entry["name"])
 
     payload = {"_generated_by": "tools/build_de_strlschv.py", "_url": URL, "sets": sets}
     (DATA / "de_strlschv.json").write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n")

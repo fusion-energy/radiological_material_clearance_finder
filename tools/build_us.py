@@ -10,6 +10,12 @@ construction.
 
 The NRC values were verified against the eCFR text of 10 CFR 61.55 as of
 2026-09-01, which is unchanged since 66 FR 55792 (2 November 2001).
+
+OpenMC's Fetter dict is not the whole of the paper's Table 2, and keys three
+isomers to the wrong state. ``enrich_fetter.apply`` reconciles it with the paper
+and is called here on every run, so this script cannot write a Fetter set
+without its ranges, its unlimited rows and the right isomers. That used to be a
+separate second step, and running this script alone silently dropped them.
 """
 from __future__ import annotations
 
@@ -17,12 +23,12 @@ import argparse
 import ast
 import json
 import sys
-from datetime import date
 from pathlib import Path
 
-from _tables import portable_origin
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import enrich_fetter  # noqa: E402
+from _tables import portable_origin, retrieved_date  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 DATA = Path(__file__).resolve().parents[1] / "crates" / "radiological-material-clearance-finder" / "data" / "limits"
 DEFAULT_WASTE_PY = Path.home() / "openmc" / "openmc" / "waste.py"
@@ -96,7 +102,7 @@ FETTER_NOTES = (
     "doi:10.1016/0920-3796(90)90104-E. Specific activity limits for class C "
     "disposal of activated metal, for nuclides with half-lives between 5 y and "
     "1e12 y. Where the paper gives a range, the conservative lower bound is used "
-    "here and the upper bound is recorded in limits_upper."
+    "here."
 )
 
 NRC_NOTES = (
@@ -125,6 +131,9 @@ NRC_URL = "https://www.ecfr.gov/current/title-10/chapter-I/part-61/subpart-C/sec
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--waste-py", type=Path, default=DEFAULT_WASTE_PY)
+    parser.add_argument(
+        "--fetter-pdf", type=Path, help="local copy of the Fetter paper, else downloaded"
+    )
     args = parser.parse_args()
 
     if not args.waste_py.exists():
@@ -146,7 +155,12 @@ def main() -> None:
             "threshold": 1.0,
             "source": "Fetter et al. (1990)" if name == "Fetter" else "10 CFR 61.55",
             "url": URLS.get(name, NRC_URL),
-            "retrieved": date.today().isoformat(),
+            # The NRC values are read out of OpenMC's source, which is not a
+            # retrieval of the regulation, so their date is carried forward.
+            "retrieved": retrieved_date(
+                DATA / "us.json", name,
+                downloaded=name == "Fetter" and args.fetter_pdf is None,
+            ),
             "notes": notes,
         }
         if metal:
@@ -155,6 +169,8 @@ def main() -> None:
             entry["limits_per_gram"] = per_gram
         if name == "NRC_short_A":
             entry["dynamic_rule"] = "nrc_short_lived_class_a"
+        if name == "Fetter":
+            enrich_fetter.apply(entry, enrich_fetter.paper_text(args.fetter_pdf))
         sets.append(entry)
         print(f"{name:14} {len(base):3} limits, {len(metal)} metal, {len(per_gram)} nCi/g")
 

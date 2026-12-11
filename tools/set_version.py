@@ -6,6 +6,9 @@ root Cargo.toml, which cargo and maturin both read. The repository carries
 artifacts carry the release tag's version instead. There is nothing to bump by
 hand: tag the release v0.2.0 and that is the version.
 
+The crate README's ``[dependencies]`` snippet is stamped too, so the page
+crates.io shows for a release always names that release.
+
     python tools/set_version.py v0.2.0          # rewrite Cargo.toml
     python tools/set_version.py --check v0.2.0  # only validate and print
 
@@ -18,7 +21,11 @@ import re
 import sys
 from pathlib import Path
 
-CARGO_TOML = Path(__file__).resolve().parents[1] / "Cargo.toml"
+ROOT = Path(__file__).resolve().parents[1]
+CARGO_TOML = ROOT / "Cargo.toml"
+PLACEHOLDER = "0.0.0"
+CRATE = "radiological-material-clearance-finder"
+CRATE_README = ROOT / "crates" / CRATE / "README.md"
 
 # Plain releases and the three pre-release kinds that have a PEP 440 spelling.
 # Anything else would give a crate version PyPI cannot represent, or the other
@@ -30,6 +37,20 @@ _PEP440 = {"alpha": "a", "beta": "b", "rc": "rc"}
 _WORKSPACE_VERSION = re.compile(
     r'(^\[workspace\.package\]\n(?:(?!^\[).*\n)*?^version = ")[^"]*(")', re.MULTILINE
 )
+
+# The dependency line in the crate README's install snippet.
+_README_REQUIREMENT = re.compile(rf'(^{re.escape(CRATE)} = ")[^"]*(")', re.MULTILINE)
+
+
+def requirement(cargo: str) -> str:
+    """The version requirement a user should write to get this release.
+
+    Major.minor for a release, which also takes later patch releases. A
+    pre-release is only ever selected by a requirement that names it in full.
+    """
+    if "-" in cargo:
+        return cargo
+    return cargo.rsplit(".", 1)[0]
 
 
 def versions(tag: str) -> tuple[str, str]:
@@ -64,7 +85,16 @@ def main() -> int:
         if count != 1:
             print(f"error: no [workspace.package] version found in {CARGO_TOML}", file=sys.stderr)
             return 1
+        readme = CRATE_README.read_text()
+        stamped_readme, count = _README_REQUIREMENT.subn(rf"\g<1>{requirement(cargo)}\g<2>", readme)
+        if count != 1:
+            print(f"error: no {CRATE} dependency line found in {CRATE_README}", file=sys.stderr)
+            return 1
         CARGO_TOML.write_text(stamped)
+        # A manual rehearsal stamps the 0.0.0 placeholder, which is not a
+        # version anyone should be told to depend on.
+        if cargo != PLACEHOLDER:
+            CRATE_README.write_text(stamped_readme)
 
     print(f"cargo={cargo}")
     print(f"python={python}")

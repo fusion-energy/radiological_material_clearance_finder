@@ -46,5 +46,4 @@ exclude = ["**/__pycache__/**"]
 testpaths = ["tests"]
 markers = [
     "openmc: cross-check against an installed OpenMC (skipped when absent)",
-    "network: re-downloads official regulatory sources",
 ]

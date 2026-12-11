@@ -9,27 +9,32 @@ This is the Rust core. The same library is on PyPI as
 [`radiological-material-clearance-finder`](https://pypi.org/project/radiological-material-clearance-finder/),
 built from this crate with pyo3.
 
-The 22 regulatory tables and the ENDF/B-VIII.0 half-lives and AME2020 masses
+The 24 regulatory tables and the ENDF/B-VIII.0 half-lives and AME2020 masses
 are compiled in, so there is nothing to download or configure. There is no
 pyo3 dependency here, so a transport or transmutation code can link it into its
 own material type without pulling Python in.
 
 ```toml
 [dependencies]
-radiological-material-clearance-finder = "0.1"
+radiological-material-clearance-finder = "0.2"
 ```
 
 ```rust
 use radiological_material_clearance_finder::{
-    clearance_index, get_limit_set, ClearanceOptions, Material,
+    clearance_index, get_limit_set, ClearanceOptions, Error, Material,
 };
 
-let steel = Material::from_atom_counts([("Fe56", 8.4e22), ("Co60", 2.1e9), ("Cs137", 3.1e8)])?;
-let result = clearance_index(&steel, &get_limit_set("UK_EPR16_out_of_scope")?, ClearanceOptions::default())?;
+fn main() -> Result<(), Error> {
+    let steel = Material::from_atom_counts([("Fe56", 8.4e22), ("Co60", 2.1e9), ("Cs137", 3.1e8)])?;
+    let set = get_limit_set("UK_EPR16_out_of_scope")?;
+    let result = clearance_index(&steel, &set, ClearanceOptions::default())?;
 
-result.index;        // 11.244691988476553
-result.clearable();  // false
-result.uncovered;    // activity no limit in this set applies to
+    assert_eq!(result.index, 11.244691988476553);
+    assert!(!result.clearable());
+    // Activity no limit in this set applies to.
+    assert!(result.uncovered.is_empty());
+    Ok(())
+}
 ```
 
 ## From a code's own material
@@ -56,4 +61,4 @@ for what each limit set means and where every number comes from.
 
 ## Licence
 
-MIT
+[MIT](https://github.com/fusion-energy/radiological_material_clearance_finder/blob/main/LICENSE)

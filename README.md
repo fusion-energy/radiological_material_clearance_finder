@@ -3,8 +3,8 @@
 [![test](https://github.com/fusion-energy/radiological_material_clearance_finder/actions/workflows/test.yml/badge.svg)](https://github.com/fusion-energy/radiological_material_clearance_finder/actions/workflows/test.yml)
 [![docs](https://github.com/fusion-energy/radiological_material_clearance_finder/actions/workflows/docs.yml/badge.svg)](https://github.com/fusion-energy/radiological_material_clearance_finder/actions/workflows/docs.yml)
 [![PyPI](https://img.shields.io/pypi/v/radiological-material-clearance-finder.svg)](https://pypi.org/project/radiological-material-clearance-finder/)
-[![python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://pypi.org/project/radiological-material-clearance-finder/)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue.svg)](https://pypi.org/project/radiological-material-clearance-finder/)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/fusion-energy/radiological_material_clearance_finder/blob/main/LICENSE)
 
 Clearance indexes for a nuclide inventory, against the UK, German, US, EU and
 IAEA limit sets. Give it a dictionary of isotopes and atom numbers and it tells
@@ -12,7 +12,7 @@ you whether the material can be cleared, by which route, and what is driving the
 answer.
 
 No runtime dependencies. OpenMC is not required. The calculation is a Rust
-crate, [also usable directly](crates/radiological-material-clearance-finder/README.md)
+crate, [also usable directly](https://github.com/fusion-energy/radiological_material_clearance_finder/blob/main/crates/radiological-material-clearance-finder/README.md)
 from Rust codes such as yamc and yani.
 
 ### 📖 [Read the documentation](https://fusion-energy.github.io/radiological_material_clearance_finder/)
@@ -60,8 +60,8 @@ cargo test
 
 To release, publish a GitHub release tagged with the version, such as `v0.2.0`
 (or `v0.2.0-rc.1` for a pre-release). The publish workflow takes the version from
-the tag, so there is nothing to bump, and uploads the wheels to PyPI and the
-crate to crates.io.
+the tag, so there is nothing to bump, and uploads the crate to crates.io and
+then the wheels to PyPI.
 
 The regulatory tables are generated, not hand written. See
 [where the data comes from](https://fusion-energy.github.io/radiological_material_clearance_finder/data-provenance/)
@@ -69,4 +69,4 @@ before editing anything under `crates/radiological-material-clearance-finder/dat
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](https://github.com/fusion-energy/radiological_material_clearance_finder/blob/main/LICENSE)

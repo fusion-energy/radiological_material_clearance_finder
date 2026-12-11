@@ -307,10 +307,12 @@ def main() -> None:
                 "100 seconds, which is a test on the whole material. The table "
                 "is the one substituted on 2 May 2018 by S.I. 2018/428, read from the "
                 "revised text of the regulations and not from the 2016 instrument as "
-                "made. It is a separate derivation from the values of EU directive "
-                "2013/59/Euratom Annex VII Table A, based on a 10 microsievert per "
-                "year dose criterion via Euratom RP 122 part 1, so it is not expected "
-                "to match EU_BSS_clearance or UK_IRR17_notification value for value."
+                "made. It carries the values of EU directive 2013/59/Euratom Annex "
+                "VII Table A Part 1 for most artificial nuclides, so it agrees with "
+                "EU_BSS_clearance for nearly every nuclide the two share. It differs "
+                "for a few artificial ones, C-14, I-131 and Cs-137 among them, and "
+                "for the members of the natural series, which this table lists "
+                "individually and the directive gives one value per series."
             ),
         },
         {

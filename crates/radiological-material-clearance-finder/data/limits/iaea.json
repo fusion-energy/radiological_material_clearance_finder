@@ -284,6 +284,21 @@
     "Tl210": 1.0,
     "U234": 1.0,
     "U238": 1.0,
+    "U238_sec": 1.0,
+    "Ac227": 1.0,
+    "Bi211": 1.0,
+    "Fr223": 1.0,
+    "Pa231": 1.0,
+    "Pb211": 1.0,
+    "Po211": 1.0,
+    "Po215": 1.0,
+    "Ra223": 1.0,
+    "Rn219": 1.0,
+    "Th227": 1.0,
+    "Th231": 1.0,
+    "Tl207": 1.0,
+    "U235": 1.0,
+    "U235_sec": 1.0,
     "Ac228": 1.0,
     "Bi212": 1.0,
     "Pb212": 1.0,
@@ -294,7 +309,8 @@
     "Rn220": 1.0,
     "Th228": 1.0,
     "Th232": 1.0,
-    "Tl208": 1.0
+    "Tl208": 1.0,
+    "Th232_sec": 1.0
    },
    "secular_equilibrium": {
     "Fe52": [
@@ -415,13 +431,105 @@
     ],
     "In114_m1": [
      "In114"
+    ],
+    "Pb210": [
+     "Bi210",
+     "Po210"
+    ],
+    "Ra226": [
+     "At218",
+     "Bi214",
+     "Pb214",
+     "Po214",
+     "Po218",
+     "Rn218",
+     "Rn222",
+     "Tl210"
+    ],
+    "U238": [
+     "Pa234",
+     "Pa234_m1",
+     "Th234"
+    ],
+    "Ac227": [
+     "Bi211",
+     "Fr223",
+     "Pb211",
+     "Po211",
+     "Po215",
+     "Ra223",
+     "Rn219",
+     "Th227",
+     "Tl207"
+    ],
+    "U235": [
+     "Th231"
+    ],
+    "Ra228": [
+     "Ac228"
+    ],
+    "Th228": [
+     "Bi212",
+     "Pb212",
+     "Po212",
+     "Po216",
+     "Ra224",
+     "Rn220",
+     "Tl208"
+    ]
+   },
+   "secular_equilibrium_sec": {
+    "U238": [
+     "At218",
+     "Bi210",
+     "Bi214",
+     "Pa234",
+     "Pa234_m1",
+     "Pb210",
+     "Pb214",
+     "Po210",
+     "Po214",
+     "Po218",
+     "Ra226",
+     "Rn218",
+     "Rn222",
+     "Th230",
+     "Th234",
+     "Tl210",
+     "U234"
+    ],
+    "U235": [
+     "Ac227",
+     "Bi211",
+     "Fr223",
+     "Pa231",
+     "Pb211",
+     "Po211",
+     "Po215",
+     "Ra223",
+     "Rn219",
+     "Th227",
+     "Th231",
+     "Tl207"
+    ],
+    "Th232": [
+     "Ac228",
+     "Bi212",
+     "Pb212",
+     "Po212",
+     "Po216",
+     "Ra224",
+     "Ra228",
+     "Rn220",
+     "Th228",
+     "Tl208"
     ]
    },
    "threshold": 1.0,
    "source": "IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3",
    "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1578_web-57265295.pdf",
    "retrieved": "2026-12-11",
-   "notes": "Levels for exemption of bulk amounts of solid material without further consideration, and for clearance of solid material without further consideration. Extracted from the IAEA PDF, which is the only form published. IAEA RS-G-1.7 carried an earlier form of these values and has been superseded by GSG-17 and GSG-18. Verified identical to EU_BSS_clearance for all 257 nuclides in common, which is the expected result since the EU directive adopts these values. Table I.3 gives radionuclides of natural origin 10 Bq/g for K-40 and 1 Bq/g for each radionuclide in the uranium or the thorium decay chain, which is expanded across the members of the U-238 and Th-232 series, walked from the IAEA decay mode table, with Pa-234m as the only isomer. A Table I.2 row wins where a nuclide has both. The row printed as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up."
+   "notes": "Levels for exemption of bulk amounts of solid material without further consideration, and for clearance of solid material without further consideration. Extracted from the IAEA PDF, which is the only form published. IAEA RS-G-1.7 carried an earlier form of these values and has been superseded by GSG-17 and GSG-18. Verified identical to EU_BSS_clearance for all 257 nuclides in common, which is the expected result since the EU directive adopts these values. Table I.3 gives radionuclides of natural origin 10 Bq/g for K-40 and 1 Bq/g for each radionuclide in the uranium or the thorium decay chain. Each radionuclide is to be below the value, which is not a sum over the chain, so it is held as a whole-chain _sec row on the heads U-238, U-235 and Th-232, which accounts for the progeny in secular_equilibrium_sec when the chain is in equilibrium. Each member also carries the value as a plain row, which applies to a member present without its chain head or well above it. A long lived member, such as Ra-226, likewise accounts for its short lived progeny down to the next member longer lived than a year, which are added to secular_equilibrium. The uranium decay chain is read as both natural uranium chains, since Table I.2 leaves out U-235 and its progeny as it does U-238. The members are walked from the IAEA decay mode table, with Pa-234m as the only isomer. A Table I.2 row wins where a nuclide has both. The row printed as Nb-98 is keyed to Nb98_m1, the 51 minute state that name meant when the list was drawn up."
   }
  ]
 }

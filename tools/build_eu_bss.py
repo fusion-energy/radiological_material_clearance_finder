@@ -27,7 +27,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _series import series_members  # noqa: E402
+from _series import (  # noqa: E402
+    series_members,
+    series_progeny,
+    series_short_lived_progeny,
+)
 from _tables import fetch as _fetch  # noqa: E402
 from _tables import (  # noqa: E402
     Skipped,
@@ -96,17 +100,40 @@ def table_rows(block: str) -> list[list[str]]:
     return [[clean(cell) for cell in _CELL.findall(row)] for row in _ROW.findall(block)]
 
 
-def parse_table_a_part2(document: str, livechart: str) -> dict[str, float]:
-    """Expand Annex VII Table A Part 2 into a per-nuclide limit.
+def parse_table_a_part2(
+    document: str, livechart: str
+) -> tuple[dict[str, float], dict[str, list[str]], dict[str, list[str]]]:
+    """Read Annex VII Table A Part 2 into limits and whole-series progeny lists.
 
     Part 2 gives one value for a whole natural series, "for naturally occurring
-    radionuclides in solid materials in secular equilibrium with their progeny",
-    so the value applies to each member rather than only to the series head.
-    Without expanding it a material of natural uranium matches nothing in this
-    set and scores an index of zero, which reads as clearable.
+    radionuclides in solid materials in secular equilibrium with their progeny".
+    That is one test of the series, not one test per member to be added up: ore
+    with every member of the U-238 series at 0.5 Bq/g is at half the value, not
+    at seven times it. So the value is written twice.
+
+    As a whole-series ``_sec`` row on the head, with the rest of the series as
+    its progeny, which is what applies to a series in equilibrium: the head is
+    charged once and its progeny are accounted for by it, as for the "sec" rows
+    the UK tables publish.
+
+    And as a plain row on each member, which is what applies where the series
+    is not in equilibrium, radium-bearing scale for example, and there is no
+    head for the progeny to be accounted for by. Without those rows such a
+    material matches nothing in this set and scores zero, which reads as
+    clearable.
 
     The membership is walked from the IAEA decay mode table rather than written
     out here, so it is derived from published data and regenerates with it.
+
+    A series is not always whole, and a long lived member present without its
+    head still has its short lived progeny with it at its own activity. Those
+    are one test for the same reason, so each long lived member accounts for
+    the progeny between it and the next long lived member.
+
+    Returns:
+        ``(limits, progeny, short_lived)``: the limits, with the whole-series
+        value under a ``_sec`` key, each head's progeny, and each long lived
+        member's short lived progeny.
     """
     # Anchored to the Part 2 table itself. Searching the whole document instead
     # picks up the K-40 row of Table B, which is a total activity in Bq and uses
@@ -148,6 +175,8 @@ def parse_table_a_part2(document: str, livechart: str) -> dict[str, float]:
             )
 
     limits = {"K40": published["K40"]}
+    progeny = {}
+    short_lived = {}
     for head, value in NATURAL_SERIES.items():
         members = series_members(livechart, head)
         if len(members) < 8:
@@ -157,7 +186,10 @@ def parse_table_a_part2(document: str, livechart: str) -> dict[str, float]:
             )
         for member in members:
             limits[member] = value
-    return limits
+        limits[f"{head}_sec"] = value
+        progeny[head] = series_progeny(livechart, head)
+        short_lived.update(series_short_lived_progeny(livechart, head))
+    return limits, progeny, short_lived
 
 
 def find_table_a_part1(document: str) -> list[list[str]]:
@@ -242,8 +274,9 @@ NOTES = (
     "I.2, verified identical for all 257 nuclides in common. UK IRR 2017 Schedule "
     "7 Part 1 transcribes them and agrees for all but a handful, which "
     "tests/test_data_integrity.py lists. UK EPR 2016 Schedule 23 Table 2 is a "
-    "separate derivation from a 10 microsievert per year dose criterion via "
-    "Euratom RP 122 and is not expected to match. IAEA RS-G-1.7, which carried an "
+    "the table substituted in 2018, which carries these values for most "
+    "artificial nuclides and differs for a few, C-14, I-131 and Cs-137 among "
+    "them, and for the natural series. IAEA RS-G-1.7, which carried an "
     "earlier form of these values, has been superseded by GSG-17 and GSG-18."
 )
 
@@ -267,10 +300,27 @@ def main() -> None:
 
     # Part 1 values win where a nuclide appears in both, since an explicit row
     # is more specific than a whole-series value.
-    natural = parse_table_a_part2(document, livechart)
-    added = sorted(set(natural) - set(limits))
+    natural, series, short_lived = parse_table_a_part2(document, livechart)
+    clash = sorted(set(short_lived) & set(progeny))
+    if clash:
+        raise SystemExit(
+            f"{clash} have a progeny row in Part 1 and are also members of a "
+            f"natural series, so there are two lists to choose between"
+        )
+    progeny.update(short_lived)
+    added = sorted(n for n in set(natural) - set(limits) if not n.endswith("_sec"))
     for name, value in natural.items():
         limits.setdefault(name, value)
+    # The whole-series value accounts for the progeny at the head's activity,
+    # which is only true of a member the series value is the limit for. One
+    # with a stricter Part 1 row of its own would be let off that row.
+    for head, members in series.items():
+        stricter = [m for m in members if limits[m] < limits[f"{head}_sec"]]
+        if stricter:
+            raise SystemExit(
+                f"{stricter} of the {head} series have a Part 1 row stricter than "
+                f"the series value, which the whole-series row would bypass"
+            )
     for required in ("U238", "Th232", "Ra226", "Pb210", "Po210", "K40"):
         if required not in limits:
             raise SystemExit(f"{required} is missing after expanding Table A Part 2")
@@ -289,6 +339,7 @@ def main() -> None:
             "units": "Bq/g",
             "limits": limits,
             "secular_equilibrium": progeny,
+            "secular_equilibrium_sec": series,
             "threshold": 1.0,
             "source": "Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2",
             "url": URL,
@@ -296,15 +347,26 @@ def main() -> None:
                 DATA / "eu_bss.json", "EU_BSS_clearance", downloaded=args.cached is None
             ),
             "notes": NOTES + (
-                " Table A Part 2 gives one value for a whole natural series rather "
-                "than per nuclide, so the U-238 and Th-232 series values of 1 Bq/g "
-                "are expanded across their members, walked from the IAEA decay mode "
-                "table. The only isomer counted as a member is Pa-234m, which Th-234 "
+                " Table A Part 2 gives one value for a whole natural series in "
+                "secular equilibrium with its progeny, 1 Bq/g for the U-238 and for "
+                "the Th-232 series. It is held as a whole-series _sec row on the "
+                "series head, which accounts for the progeny in "
+                "secular_equilibrium_sec when the series is in equilibrium, so such "
+                "a series is charged once and not once per member. Each member also "
+                "carries the value as a plain row, which is what applies to a "
+                "member present without its series head or well above it. A long "
+                "lived member, such as Ra-226, likewise accounts for its short lived "
+                "progeny down to the next member longer lived than a year, which "
+                "are added to secular_equilibrium. The "
+                "members are walked from the IAEA decay mode table. The only isomer "
+                "counted as a member is Pa-234m, which Th-234 "
                 "decays to and which the UK and German progeny tables name; other "
                 "isomers of members, such as Bi-210m, are given no value by the "
                 "directive and have none here. Where a nuclide also "
                 "has an explicit Part 1 row, that row wins. Potassium-40 is listed on "
-                "its own at 10 Bq/g. The row the directive prints as Nb-98 is keyed to "
+                "its own at 10 Bq/g. The directive names the U-238 and Th-232 series only, "
+                "so the U-235 series has no value here, and its members are "
+                "reported as uncovered. The row the directive prints as Nb-98 is keyed to "
                 "Nb98_m1, the 51 minute state that name meant when the list was drawn "
                 "up; the name now denotes a 2.86 second ground state."
             ),

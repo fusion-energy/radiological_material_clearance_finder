@@ -8,7 +8,7 @@ rule, the NRC the sum of fractions rule, and Fetter calls the answer a waste dis
 rating.
 
 Everything that varies between jurisdictions is therefore data, not code: 24 sets holding
-4732 limit values, loaded from JSON at import time and generated from official sources by
+4750 limit values, loaded from JSON at import time and generated from official sources by
 the scripts in `tools/`. Adding a jurisdiction means adding a file, never an `elif` in the
 calculation.
 
@@ -56,7 +56,7 @@ Its output, pasted verbatim:
 
 | Set | Units | Nuclides | Default | Source |
 | --- | --- | --- | --- | --- |
-| `EU_BSS_clearance` | Bq/g | 287 | none | Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2 |
+| `EU_BSS_clearance` | Bq/g | 289 | none | Council Directive 2013/59/Euratom, Annex VII Table A Parts 1 and 2 |
 
 ### Germany
 
@@ -76,7 +76,7 @@ Its output, pasted verbatim:
 
 | Set | Units | Nuclides | Default | Source |
 | --- | --- | --- | --- | --- |
-| `IAEA_GSR3_clearance` | Bq/g | 287 | none | IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3 |
+| `IAEA_GSR3_clearance` | Bq/g | 303 | none | IAEA GSR Part 3 (2014), Schedule I, Tables I.2 and I.3 |
 
 ### UK
 
@@ -102,7 +102,7 @@ Its output, pasted verbatim:
 | `NRC_short_C` | Ci/m3 | 3 | none | 10 CFR 61.55 |
 
 ```text
-24 sets, 4732 limit values
+24 sets, 4750 limit values
 ```
 
 The `Nuclides` column counts entries in `limits` only. It excludes `metal_overrides`,
@@ -227,17 +227,30 @@ Safety Standards, which serves as both the exemption level for bulk amounts and 
 clearance level. The directive prints the values in kBq/kg, numerically identical to Bq/g.
 
 Table A **Part 2** gives a
-single value for a whole natural decay series rather than a value per nuclide. The U-238 and
-Th-232 series values of 1 Bq/g are expanded across their members by walking the IAEA decay
-mode data in `tools/_series.py`, and where a nuclide also has an explicit Part 1 row that
-row wins. Potassium-40 is listed separately at 10 Bq/g.
+single value for a whole natural decay series in secular equilibrium rather than a value per
+nuclide, 1 Bq/g for the U-238 and for the Th-232 series. That is one test of the series, not
+one per member, so it is held as a whole-chain `U238_sec` and `Th232_sec` row whose progeny
+are listed in `secular_equilibrium_sec`: a series in equilibrium is charged once, against its
+head. Each member also carries the value as a plain row, for a member present without its
+series head, and each long lived member accounts for its own short lived progeny. The
+members are found by walking the IAEA decay mode data in `tools/_series.py`, and where a
+nuclide also has an explicit Part 1 row that row wins. Potassium-40 is listed separately at
+10 Bq/g. The directive names the U-238 and Th-232 series only, so the U-235 series has no
+value in this set and its members are reported as uncovered.
 
 ### IAEA, one set
 
-`IAEA_GSR3_clearance` is GSR Part 3 (2014) Schedule I Table I.2, the levels for exemption of
-bulk amounts of solid material and for clearance of solid material, both "without further
-consideration". It covers artificial radionuclides. The EU directive adopts these values,
-which is why the two sets agree exactly on every nuclide they share.
+`IAEA_GSR3_clearance` is GSR Part 3 (2014) Schedule I Tables I.2 and I.3. Table I.2 gives the
+levels for exemption of bulk amounts of solid material and for clearance of solid material,
+both "without further consideration", for artificial radionuclides. The EU directive adopts
+these values, which is why the two sets agree exactly on every nuclide they share.
+
+Table I.3 covers radionuclides of natural origin: 10 Bq/g for K-40 and 1 Bq/g for "each
+radionuclide in the uranium decay chain or the thorium decay chain". It is held the same way
+as the EU series values, as whole-chain `_sec` rows on U-238, U-235 and Th-232 with a plain
+row on every member. "The uranium decay chain" is read as both natural uranium chains, since
+Table I.2 leaves out U-235 and its progeny just as it does U-238, so this set covers the
+U-235 chain where the EU set does not.
 
 !!! note "RS-G-1.7 is superseded"
     An earlier form of these values circulated as IAEA RS-G-1.7, which has since been
@@ -510,8 +523,8 @@ UK_EPR16_out_of_scope      parents= 57  Zr95 -> ('Nb95_m1',)
 UK_EPR16_exempt_material   parents= 30  Zr95 -> ('Nb95',)
 UK_IRR17_notification      parents= 56  Zr95 -> ('Nb95',)
 StrlSchV_unrestricted      parents=187  Zr95 -> ('Nb95_m1',)
-IAEA_GSR3_clearance        parents= 36  Zr95 -> ('Nb95',)
-EU_BSS_clearance           parents= 36  Zr95 -> ('Nb95',)
+IAEA_GSR3_clearance        parents= 43  Zr95 -> ('Nb95',)
+EU_BSS_clearance           parents= 41  Zr95 -> ('Nb95',)
 ```
 
 Zr-95 accounts for Nb-95m under EPR 2016 Part 3 and for Nb-95 under IRR 2017, and the two
@@ -613,7 +626,7 @@ Environmental Permitting (England and Wales) Regulations 2016, Schedule 23, Part
 https://www.legislation.gov.uk/uksi/2016/1154/schedule/23
 retrieved 2026-12-11
 units Bq/g | nuclides 282 | default 0.01
-Below these concentrations a substance is not radioactive material or radioactive waste, which is the UK equivalent of clearance. The catch-all of 0.01 Bq/g applies to any artificial radionuclide the table does not list, so unlisted nuclides are limited rather than unregulated. Part 2 paragraph 7 places a substance outside the regulation when none of its radionuclides has a half-life exceeding 100 seconds, which is a test on the whole material. The table is the one substituted on 2 May 2018 by S.I. 2018/428, read from the revised text of the regulations and not from the 2016 instrument as made. It is a separate derivation from the values of EU directive 2013/59/Euratom Annex VII Table A, based on a 10 microsievert per year dose criterion via Euratom RP 122 part 1, so it is not expected to match EU_BSS_clearance or UK_IRR17_notification value for value.
+Below these concentrations a substance is not radioactive material or radioactive waste, which is the UK equivalent of clearance. The catch-all of 0.01 Bq/g applies to any artificial radionuclide the table does not list, so unlisted nuclides are limited rather than unregulated. Part 2 paragraph 7 places a substance outside the regulation when none of its radionuclides has a half-life exceeding 100 seconds, which is a test on the whole material. The table is the one substituted on 2 May 2018 by S.I. 2018/428, read from the revised text of the regulations and not from the 2016 instrument as made. It carries the values of EU directive 2013/59/Euratom Annex VII Table A Part 1 for most artificial nuclides, so it agrees with EU_BSS_clearance for nearly every nuclide the two share. It differs for a few artificial ones, C-14, I-131 and Cs-137 among them, and for the members of the natural series, which this table lists individually and the directive gives one value per series.
 ```
 
 `source` names the instrument and the exact table or column, `url` points at the version the
@@ -804,12 +817,13 @@ print(f"\nEPR16 / IAEA ratio, {len(ratios)} common nuclides: "
 ```
 
 ```text
-IAEA vs EU  :   0 of 287 common values differ
-IAEA vs IRR17:  15 of 275 common values differ
-IAEA vs EPR16:  16 of 272 common values differ
+IAEA vs EU  :   0 of 289 common values differ
+IAEA vs IRR17:  17 of 280 common values differ
+IAEA vs EPR16:  22 of 281 common values differ
    Bi210: IAEA 1 against IRR17 10
    K40: IAEA 10 against IRR17 1
    Na24: IAEA 1 against IRR17 0.1
+   Pa231: IAEA 1 against IRR17 0.01
    Pb210: IAEA 1 against IRR17 0.01
    Po210: IAEA 1 against IRR17 0.01
    Pt197: IAEA 1000 against IRR17 10
@@ -819,23 +833,25 @@ IAEA vs EPR16:  16 of 272 common values differ
    Rn222: IAEA 1 against IRR17 0.01
    Th228: IAEA 1 against IRR17 0.1
    Th230: IAEA 1 against IRR17 0.1
+   Th231: IAEA 1 against IRR17 100
    Th232: IAEA 1 against IRR17 0.01
    Th234: IAEA 1 against IRR17 10
    U240: IAEA 100 against IRR17 0.01
 
-EPR16 / IAEA ratio, 272 common nuclides: min 0.01, median 1, max 10
+EPR16 / IAEA ratio, 281 common nuclides: min 0.01, median 1, max 100
 ```
 
 The IAEA and EU sets reached this package by completely separate routes, extraction from the
-IAEA PDF and a parse of the EUR-Lex XHTML, and agree on all 287 values they share, which is
-the expected result since the directive adopts the IAEA values. IRR 2017 transcribes the same
-values and differs on 15 of the 275 it shares. Twelve of those are natural-series nuclides
-and K-40, which IAEA Table I.3 sets at 1 and 10 Bq/g and IRR 2017 treats separately. Two,
-Na-24 and Pt-197, are real differences in the transcription. The last is a representation
+IAEA PDF and a parse of the EUR-Lex XHTML, and agree on all 289 values they share, which is
+the expected result since the directive adopts the IAEA values: 257 artificial nuclides, and
+the natural-series rows both builders derive from the same one value. IRR 2017 transcribes
+the same values and differs on 17 of the 280 it shares. Fourteen of those are natural-series
+nuclides and K-40, which IAEA Table I.3 sets at 1 and 10 Bq/g and IRR 2017 treats separately.
+Two, Na-24 and Pt-197, are real differences in the transcription. The last is a representation
 difference: IRR 2017 prints U-240 twice, 0.01
 Bq/g plain and 100 Bq/g marked "+", and this package stores the plain row in `limits` and the
 marked one in `limits_secular_equilibrium`, whereas the IAEA table carries only the
-with-daughters value of 100. The EPR 2016 set differs on 16 of the 272 it shares, half of
+with-daughters value of 100. The EPR 2016 set differs on 22 of the 281 it shares, most of
 them natural-series nuclides, with a median ratio of 1.
 
 Beyond that:

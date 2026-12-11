@@ -61,9 +61,9 @@ compiled Rust extension, so installing from source needs a Rust toolchain.
     pip install radiological-material-clearance-finder
     ```
 
-    This project's own tests instead take a prebuilt OpenMC wheel from a
-    third-party index. It is not run by the OpenMC project or by PyPI, so
-    decide for yourself whether to trust it:
+    This project's own tests instead take a prebuilt OpenMC wheel from an
+    index kept by this package's author. It is not run by the OpenMC project
+    or by PyPI:
 
     ```bash
     pip install --extra-index-url https://shimwell.github.io/wheels openmc

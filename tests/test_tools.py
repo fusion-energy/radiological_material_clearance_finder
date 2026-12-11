@@ -177,6 +177,24 @@ def test_an_alpha_branch_with_no_intensity_defers_to_the_chain(tool):
     assert set(uncovered) <= set(modes.UNQUANTIFIED)
 
 
+def test_the_us_builder_additions_are_what_the_shipped_table_holds(tool):
+    us = tool("build_us")
+    shipped = {
+        s["name"]: s for s in json.loads(
+            (ROOT / "crates" / "radiological-material-clearance-finder" / "data"
+             / "limits" / "us.json").read_text()
+        )["sets"]
+    }
+    for name, value in us.NRC_LONG_PER_GRAM_ADDITIONS.items():
+        assert shipped["NRC_long"]["limits_per_gram"][name] == value
+    assert "Am-242m" in shipped["NRC_long"]["notes"]
+    for name in ("NRC_short_B", "NRC_short_C"):
+        assert shipped[name]["unlimited"] == us.NRC_SHORT_BC_UNLIMITED == ["Co60", "H3"]
+        assert shipped[name]["dynamic_rule"] == "nrc_short_lived_unlimited"
+        assert "no limits" in shipped[name]["notes"]
+    assert "unlimited" not in shipped["NRC_short_A"]
+
+
 def test_superscripts_become_exponents_whatever_tag_marks_them(tables):
     """Flattening the tag turns 10^2 into 102, a plausible and wrong limit."""
     assert tables.clean("10<Superior>2</Superior>") == "10^2"

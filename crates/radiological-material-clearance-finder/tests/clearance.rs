@@ -268,6 +268,34 @@ fn metal_and_dynamic_rows() {
     let result = assess(&assay(&[("Mn54", 700.0), ("Cs137", 1e6)]), &set);
     assert_eq!(result.limits_used, [("Mn54".to_string(), 700.0)]);
     assert!(close(result.index, 1.0, 1e-12));
+
+    // The Class B and C columns print no value for the same row, so there
+    // the short lived nuclides are unlimited and not merely unlisted.
+    let mut data = toy("TOY_DYNAMIC_UNLIMITED", &[("Fe55", 10.0)]);
+    data.dynamic_rule = Some("nrc_short_lived_unlimited".into());
+    let set = LimitSet::new(data).unwrap();
+    let result = assess(
+        &assay(&[("Mn54", 700.0), ("Fe55", 5.0), ("Cs137", 1e6)]),
+        &set,
+    );
+    assert_eq!(result.unlimited, ["Mn54"]);
+    assert_eq!(result.limits_used, [("Fe55".to_string(), 10.0)]);
+    assert_eq!(result.uncovered, [("Cs137".to_string(), 1e6)]);
+    assert!(close(result.index, 0.5, 1e-12));
+}
+
+#[test]
+fn nrc_class_b_and_c_place_no_limit_on_tritium_cobalt_and_the_short_lived() {
+    let material = assay(&[("Co60", 1e6), ("H3", 1e5), ("Mn54", 1e4), ("Cs137", 10.0)])
+        .with_density(7.87)
+        .unwrap();
+    for name in ["NRC_short_B", "NRC_short_C"] {
+        let result = assess(&material, &get_limit_set(name).unwrap());
+        assert_eq!(result.unlimited, ["Co60", "H3", "Mn54"], "{name}");
+        assert!(result.uncovered.is_empty(), "{name}");
+    }
+    let class_a = assess(&material, &get_limit_set("NRC_short_A").unwrap());
+    assert!(class_a.unlimited.is_empty());
 }
 
 #[test]

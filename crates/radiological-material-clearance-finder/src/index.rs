@@ -13,7 +13,7 @@
 //! the regulation places outside its scope entirely.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use crate::decay::DecayData;
@@ -254,17 +254,27 @@ struct EffectiveLimits<'a> {
     /// nCi/g to Ci/m3, when the set has per-gram limits.
     per_gram_factor: f64,
     dynamic: HashMap<String, f64>,
+    /// Nuclides the dynamic rule places no limit on.
+    dynamic_unlimited: HashSet<String>,
     overrides: HashMap<String, f64>,
 }
 
 impl<'a> EffectiveLimits<'a> {
     fn new(material: &Material, set: &'a LimitSet, metal: bool) -> Result<Self> {
         let mut dynamic = HashMap::new();
-        if let Some(DynamicRule::NrcShortLivedClassA) = set.dynamic_rule() {
+        let mut dynamic_unlimited = HashSet::new();
+        if let Some(rule) = set.dynamic_rule() {
             for name in material.nuclides() {
                 if let Some(t) = material.decay_data().half_life_canonical(name)? {
                     if t < FIVE_YEARS {
-                        dynamic.insert(name.to_string(), 700.0);
+                        match rule {
+                            DynamicRule::NrcShortLivedClassA => {
+                                dynamic.insert(name.to_string(), 700.0);
+                            }
+                            DynamicRule::NrcShortLivedUnlimited => {
+                                dynamic_unlimited.insert(name.to_string());
+                            }
+                        }
                     }
                 }
             }
@@ -281,6 +291,7 @@ impl<'a> EffectiveLimits<'a> {
             metal,
             per_gram_factor,
             dynamic,
+            dynamic_unlimited,
             overrides: HashMap::new(),
         })
     }
@@ -304,6 +315,12 @@ impl<'a> EffectiveLimits<'a> {
             return Some(v);
         }
         self.dynamic.get(name).copied()
+    }
+
+    /// Whether the dynamic rule says this nuclide has no limit. A row of its
+    /// own comes first, as it does for a limit the rule supplies.
+    fn unlimited_by_rule(&self, name: &str) -> bool {
+        self.dynamic_unlimited.contains(name) && self.get(name).is_none()
     }
 }
 
@@ -815,7 +832,7 @@ pub fn clearance_index(
         if activity <= 0.0 {
             continue;
         }
-        if limit_set.unlimited().contains(name) {
+        if limit_set.unlimited().contains(name) || limits.unlimited_by_rule(name) {
             unlimited.push(name.clone());
             continue;
         }

@@ -471,7 +471,8 @@ Three treatments of one nuclide:
 
 Note the distinction between `uncovered` and `unlimited`. A nuclide in
 `unlimited` is one the source *explicitly* places no limit on, which means it is
-covered and contributes zero. Only the Fetter set uses this, for 20 nuclides. A
+covered and contributes zero. The Fetter set uses this for 20 nuclides, and
+`NRC_short_B` and `NRC_short_C` for H-3 and Co-60. A
 nuclide in `uncovered` is one the table never mentions, which is not the same
 thing at all.
 

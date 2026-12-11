@@ -114,12 +114,42 @@ NRC_NOTES = (
     "non-metal limit at all (Ni-59, Nb-94)."
 )
 
+#: Table 1 limits "alpha emitting transuranic nuclides with half-life greater
+#: than 5 years" to 100 nCi/g as a class, without naming them. OpenMC's list of
+#: which nuclides that is leaves out Am-242m, a transuranic isomer with a 141
+#: year half-life and an alpha branch, so it is added here to what is extracted.
+NRC_LONG_PER_GRAM_ADDITIONS = {"Am242_m1": 100.0}
+
+NRC_LONG_NOTES = (
+    NRC_NOTES
+    + " Table 1 limits alpha emitting transuranic nuclides with half-life greater "
+    "than 5 years to 100 nCi/g as a class and does not list them. The nuclides "
+    "held here are the ones OpenMC's waste.py lists, with one addition: Am-242m "
+    "(Am242_m1), a 141 year alpha emitting transuranic isomer that OpenMC's list "
+    "omits."
+)
+
+#: Table 2 prints an asterisk and no value in the Class B and Class C columns
+#: for three rows. Note 1 to the table says there are no limits established for
+#: these radionuclides in Class B or C wastes.
+NRC_SHORT_BC_UNLIMITED = ["Co60", "H3"]
+
+NRC_SHORT_BC_NOTES = (
+    NRC_NOTES
+    + " Table 2 prints no value in this column for H-3, Co-60 and the total of all "
+    "nuclides with less than 5 year half-life: note 1 to the table says no limits "
+    "are established for them in Class B or C wastes. H-3 and Co-60 are therefore "
+    "in unlimited, and the dynamic rule nrc_short_lived_unlimited reports every "
+    "nuclide with a half-life under 5 years as unlimited too, so none of them reads "
+    "as activity the table is silent about."
+)
+
 LABELS = {
     "Fetter": ("Fetter class C disposal limits", FETTER_NOTES),
-    "NRC_long": ("10 CFR 61.55 Table 1, long lived radionuclides", NRC_NOTES),
+    "NRC_long": ("10 CFR 61.55 Table 1, long lived radionuclides", NRC_LONG_NOTES),
     "NRC_short_A": ("10 CFR 61.55 Table 2 column 1, Class A", NRC_NOTES),
-    "NRC_short_B": ("10 CFR 61.55 Table 2 column 2, Class B", NRC_NOTES),
-    "NRC_short_C": ("10 CFR 61.55 Table 2 column 3, Class C", NRC_NOTES),
+    "NRC_short_B": ("10 CFR 61.55 Table 2 column 2, Class B", NRC_SHORT_BC_NOTES),
+    "NRC_short_C": ("10 CFR 61.55 Table 2 column 3, Class C", NRC_SHORT_BC_NOTES),
 }
 
 URLS = {
@@ -145,6 +175,14 @@ def main() -> None:
         if name not in branches:
             raise SystemExit(f"{name} branch not found in {args.waste_py}")
         base, metal, per_gram = _extract(branches[name])
+        if name == "NRC_long":
+            for added, value in NRC_LONG_PER_GRAM_ADDITIONS.items():
+                if added in per_gram:
+                    raise SystemExit(
+                        f"{added} is now in OpenMC's {name} list, so it is no longer an "
+                        f"addition. Remove it from NRC_LONG_PER_GRAM_ADDITIONS."
+                    )
+                per_gram[added] = value
         label, notes = LABELS[name]
         entry = {
             "name": name,
@@ -169,6 +207,9 @@ def main() -> None:
             entry["limits_per_gram"] = per_gram
         if name == "NRC_short_A":
             entry["dynamic_rule"] = "nrc_short_lived_class_a"
+        if name in ("NRC_short_B", "NRC_short_C"):
+            entry["unlimited"] = NRC_SHORT_BC_UNLIMITED
+            entry["dynamic_rule"] = "nrc_short_lived_unlimited"
         if name == "Fetter":
             enrich_fetter.apply(entry, enrich_fetter.paper_text(args.fetter_pdf))
         sets.append(entry)

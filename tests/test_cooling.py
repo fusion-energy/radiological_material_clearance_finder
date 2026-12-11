@@ -116,3 +116,35 @@ def test_an_already_clear_series_returns_its_first_sample_not_zero():
     assert time_to_clear(series, COBALT) == 100.0
     later = {5e7: decayed(0.5, 0.0), 1e8: decayed(0.5, 1e8)}
     assert time_to_clear(later, COBALT) == 5e7
+
+
+def test_a_series_that_leaves_the_scope_of_the_regulation_has_cleared():
+    """Clearable is the scope rule or the index, and cooling has to ask both.
+
+    Once only N-16 is left the material is outside the regulation though its
+    index is still 1e5. This used to answer that it never clears.
+    """
+    limits = LimitSet(
+        name="TOY_COOL_SCOPE", label="toy", units="Bq/g",
+        limits={"N16": 1.0, "Co60": 1.0}, min_half_life_scope=100.0,
+    )
+    hot = Material.from_specific_activities({"N16": 1e6, "Co60": 50.0})
+    short_lived_only = Material.from_specific_activities({"N16": 1e5})
+    series = {0.0: hot, 100.0: short_lived_only}
+    assert index_series(series, limits)[100.0] == pytest.approx(1e5)
+    assert time_to_clear(series, limits) == 100.0
+
+    # Back in scope and over the limit later on is ingrowth, as for the index.
+    rebound = {**series, 200.0: hot}
+    with pytest.raises(IngrowthError):
+        time_to_clear(rebound, limits)
+    assert time_to_clear(rebound, limits, allow_ingrowth=True) == 100.0
+
+
+def test_a_sample_exactly_on_a_gross_limit_is_the_crossing():
+    """UK LLW is waste "not exceeding" 4 GBq/te alpha."""
+    series = {
+        0.0: Material.from_specific_activities({"Am241": 8000.0}),
+        100.0: Material.from_specific_activities({"Am241": 4000.0}),
+    }
+    assert time_to_clear(series, "UK_LLW") == 100.0

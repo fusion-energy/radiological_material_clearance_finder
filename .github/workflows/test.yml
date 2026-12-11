@@ -5,16 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+# Read only, and no job keeps the checkout token: nothing here pushes.
+permissions:
+  contents: read
+
+# Actions are pinned to a commit SHA with the tag in the comment, which
+# Dependabot reads when it bumps them. Rust comes from the rustup already on
+# the runner rather than from an action.
+
 jobs:
   rust:
     # The crate on its own, as yamc and yani link it, with no Python involved.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
 
       - name: Format
         run: cargo fmt --all --check
@@ -22,29 +33,75 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Includes the crate README's examples, through the doctest include at
+      # the end of lib.rs.
       - name: Test
         run: cargo test
 
-  python:
+      # What publish.yml uploads to crates.io: packages the crate, then builds
+      # the packaged copy on its own. A file missing from the include list, or
+      # a crate that only compiles inside the workspace, fails here rather
+      # than at release time. Nothing is uploaded and no token is involved.
+      - name: Package the crate
+        run: cargo publish --dry-run -p radiological-material-clearance-finder
+
+      - name: Check the package carries its licence and data
+        run: |
+          cargo package --list -p radiological-material-clearance-finder > files.txt
+          cat files.txt
+          grep -qx LICENSE files.txt
+          grep -qx README.md files.txt
+          test "$(grep -c '^data/.*\.json$' files.txt)" -eq "$(find crates/radiological-material-clearance-finder/data -name '*.json' | wc -l)"
+
+  msrv:
+    # The core crate against the oldest Rust its manifest claims to support.
+    # The binding crate is not built here: pyo3 sets its floor, and its own
+    # rust-version says so.
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the minimum supported Rust
+        run: |
+          msrv="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')"
+          rustup toolchain install "$msrv" --profile minimal
+          rustup default "$msrv"
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+      - name: Test
+        run: cargo test --locked -p radiological-material-clearance-finder
+
+  python:
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # The wheel is abi3 for 3.10 and newer, so the oldest supported and the
         # newest two are what is worth running.
-        python-version: ["3.10", "3.12", "3.13"]
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.13", "3.14"]
+        # The other platforms a wheel is published for, on the newest Python.
+        include:
+          - { os: macos-latest, python-version: "3.14" }
+          - { os: windows-latest, python-version: "3.14" }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
 
       # Not editable, so the tests import the built extension from
       # site-packages rather than the python/ source tree next to them.
       - name: Install
-        run: python -m pip install .[test]
+        run: python -m pip install ".[test]"
 
       # The package has no runtime dependencies, so this proves it stands alone.
       - name: Test without OpenMC
@@ -54,17 +111,29 @@ jobs:
     # Cross-checks the indexes against OpenMC's own waste_disposal_rating.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
 
       - name: Install with OpenMC
         run: |
-          python -m pip install .[test]
+          python -m pip install ".[test]"
           python -m pip install --extra-index-url https://shimwell.github.io/wheels openmc
 
+      # The agreement tests skip themselves when OpenMC is missing, which is
+      # right for a developer without it and wrong here: this job exists to
+      # run them. Failing on the import makes a broken OpenMC install a red
+      # job rather than a green one that tested nothing.
+      - name: Check OpenMC is importable
+        run: python -c "import openmc; print(openmc.__version__)"
+
       - name: Agreement tests
-        run: pytest -q -m openmc
+        run: pytest -q -m openmc -rs

@@ -1,7 +1,6 @@
 site_name: radiological-material-clearance-finder
 site_description: Clearance indexes for radiological material against UK, German, US, EU and IAEA limit sets
-# The site is not live yet. GitHub Pages needs a paid plan for a private
-# repository, so this is where it will be once the repo is public.
+# Where docs.yml publishes the site, through GitHub Pages.
 site_url: https://fusion-energy.github.io/radiological_material_clearance_finder/
 repo_url: https://github.com/fusion-energy/radiological_material_clearance_finder
 repo_name: fusion-energy/radiological_material_clearance_finder

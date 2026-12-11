@@ -52,15 +52,30 @@ compiled Rust extension, so installing from source needs a Rust toolchain.
     functions. Install it alongside if you want to build materials from an
     OpenMC model or a depletion result.
 
+    OpenMC is not published on PyPI, so `pip install openmc` on its own does
+    not work. Install this package as usual, and OpenMC by one of the routes in
+    its own [install instructions](https://docs.openmc.org/en/stable/quickinstall.html),
+    such as conda or a build from source:
+
     ```bash
-    pip install radiological-material-clearance-finder openmc
+    pip install radiological-material-clearance-finder
+    ```
+
+    This project's own tests instead take a prebuilt OpenMC wheel from an
+    index kept by this package's author. It is not run by the OpenMC project
+    or by PyPI:
+
+    ```bash
+    pip install --extra-index-url https://shimwell.github.io/wheels openmc
     ```
 
     See [using it with OpenMC](openmc.md).
 
 There are **no runtime dependencies**. Python 3.10 or newer is enough: the wheel
 is built against the stable ABI, so one wheel per platform covers every CPython
-from 3.10 on, and the continuous integration matrix covers 3.10, 3.12 and 3.13.
+from 3.10 on, and continuous integration runs the tests on the oldest and the
+newest of them (the exact versions are the matrix in
+`.github/workflows/test.yml`).
 OpenMC is not required:
 it is imported lazily, inside the OpenMC adapter, and only if you call it.
 
@@ -723,7 +738,7 @@ limits_used {'Ba133': 0.01, 'Co60': 0.1, 'Sr90': 1.0, 'Y90': 1000.0}
 by_nuclide  {'Ba133': 30.0, 'Co60': 0.5, 'Sr90': 0.5, 'Y90': 0.0015}
 ```
 
-Y-90's ratio is 0.015, which is (2.0 - 0.5) / 100 and not 2.0 / 100: the 0.5
+Y-90's ratio is 0.0015, which is (2.0 - 0.5) / 1000 and not 2.0 / 1000: the 0.5
 Bq/g the parent could support was credited, and only the remaining 1.5 Bq/g was
 assessed against Y-90's own limit. `activities` still reports the full 2.0 Bq/g,
 so the two dictionaries genuinely differ and `credited` is how you reconcile

@@ -19,9 +19,11 @@ from radiological_material_clearance_finder import Material, clearance_index
 | [nuclide](nuclide.md) | Nuclide name parsing, including the spellings the regulations use. |
 | [openmc interop](openmc_interop.md) | Getting an inventory out of OpenMC without depending on it. |
 
-The one exception is `openmc_interop`, which imports OpenMC inside its functions
-and is therefore imported from its own module rather than from the top level:
+That includes the two `openmc_interop` functions. The module never imports
+OpenMC, it only calls methods on the OpenMC objects it is handed, so it is
+re-exported from the top level like everything else and importing it costs
+nothing when OpenMC is absent:
 
 ```python
-from radiological_material_clearance_finder.openmc_interop import from_openmc_material
+from radiological_material_clearance_finder import from_depletion_results, from_openmc_material
 ```

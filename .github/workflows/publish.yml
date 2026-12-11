@@ -53,7 +53,10 @@ jobs:
           else
             tag="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
           fi
-          python tools/set_version.py --check "$tag" | tee -a "$GITHUB_OUTPUT"
+          # Captured first, not piped into tee: a pipeline's status is that of
+          # its last command, so an invalid tag would be masked by tee's zero.
+          versions="$(python tools/set_version.py --check "$tag")"
+          echo "$versions" | tee -a "$GITHUB_OUTPUT"
 
       - name: Check the version is not already published
         env:
